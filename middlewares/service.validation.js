@@ -14,8 +14,14 @@ const handleValidationErrors = (message) => (req, res, next) => {
 
 const validateService = [
   body("name").trim().notEmpty().withMessage("service name is required"),
-  body("description").trim().notEmpty().withMessage("description is required"),
+  body("slug")
+    .optional()
+    .trim()
+    .matches(/^[a-z0-9]+(?:-[a-z0-9]+)*$/)
+    .withMessage("Slug must contain lowercase letters, numbers, and hyphens"),
+  body("description").optional().trim(),
   body("price")
+    .optional()
     .isFloat({ min: 0.01 })
     .withMessage("Price must be greater than 0"),
   body("duration")
@@ -27,6 +33,11 @@ const validateService = [
     .trim()
     .notEmpty()
     .withMessage("Category cannot be empty"),
+  body("categoryId")
+    .optional()
+    .trim()
+    .isMongoId()
+    .withMessage("Please provide a valid categoryId"),
   body("image")
     .optional()
     .trim()
@@ -45,11 +56,12 @@ const validateUpdateService = [
     .trim()
     .notEmpty()
     .withMessage("Services name cannot be empty"),
-  body("description")
+  body("slug")
     .optional()
     .trim()
-    .notEmpty()
-    .withMessage("service description cannot be empty"),
+    .matches(/^[a-z0-9]+(?:-[a-z0-9]+)*$/)
+    .withMessage("Slug must contain lowercase letters, numbers, and hyphens"),
+  body("description").optional().trim(),
   body("price")
     .optional()
     .isFloat({ min: 0.01 })
@@ -63,6 +75,11 @@ const validateUpdateService = [
     .trim()
     .notEmpty()
     .withMessage("category cannot be empty"),
+  body("categoryId")
+    .optional()
+    .trim()
+    .isMongoId()
+    .withMessage("Please provide a valid categoryId"),
   body("image")
     .optional()
     .trim()

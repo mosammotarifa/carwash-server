@@ -1,10 +1,12 @@
 const express = require("express");
 const {
   createBranch,
+  getMyBranch,
   getAllBranches,
   getNearbyBranches,
   getBranchById,
   updateBranch,
+  updateMyBranch,
   updateBranchStatus,
   deleteBranch,
   getBranchServices,
@@ -39,10 +41,23 @@ branchRouter.get("/nearby", validateNearbyQuery, getNearbyBranches);
 
 // Branch CRUD & status
 branchRouter.get("/", optionalAuth, getAllBranches);
+branchRouter.get(
+  "/my",
+  verifyToken,
+  verifyRole(ROLES.BRANCH),
+  getMyBranch,
+);
+branchRouter.patch(
+  "/my",
+  verifyToken,
+  verifyRole(ROLES.BRANCH),
+  validateUpdateBranch,
+  updateMyBranch,
+);
 branchRouter.post(
   "/",
   verifyToken,
-  verifyRole(ROLES.ADMIN),
+  verifyRole(ROLES.BRANCH, ROLES.ADMIN),
   validateCreateBranch,
   createBranch,
 );
@@ -69,12 +84,12 @@ branchRouter.delete(
   deleteBranch,
 );
 
-// Branch-specific services
+// Branch-specific services (branch owners only)
 branchRouter.get("/:branchId/services", optionalAuth, getBranchServices);
 branchRouter.post(
   "/:branchId/services",
   verifyToken,
-  verifyRole(ROLES.BRANCH, ROLES.ADMIN),
+  verifyRole(ROLES.BRANCH),
   verifyBranchOwnership,
   validateUpsertBranchService,
   upsertBranchService,
@@ -82,7 +97,7 @@ branchRouter.post(
 branchRouter.patch(
   "/:branchId/services/:serviceId",
   verifyToken,
-  verifyRole(ROLES.BRANCH, ROLES.ADMIN),
+  verifyRole(ROLES.BRANCH),
   verifyBranchOwnership,
   validateUpdateBranchService,
   updateBranchService,
@@ -90,7 +105,7 @@ branchRouter.patch(
 branchRouter.delete(
   "/:branchId/services/:serviceId",
   verifyToken,
-  verifyRole(ROLES.BRANCH, ROLES.ADMIN),
+  verifyRole(ROLES.BRANCH),
   verifyBranchOwnership,
   removeBranchService,
 );

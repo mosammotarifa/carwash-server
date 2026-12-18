@@ -301,6 +301,17 @@ test("Phase 4 Branch CRUD, Activation, Ownership, Nearby Search, Services, and A
   });
 
   // 6. Branch-specific services (add, override price, toggle availability, delete)
+  const adminServiceAdd = await requestJson(
+    app,
+    `/api/v1/branches/${branch1Id}/services`,
+    {
+      method: "POST",
+      token: adminToken,
+      body: { serviceId: service1Id, price: 350 },
+    },
+  );
+  assert.equal(adminServiceAdd.status, 403);
+
   const crossServiceAdd = await requestJson(
     app,
     `/api/v1/branches/${branch1Id}/services`,
@@ -501,4 +512,243 @@ test("Phase 4 Branch CRUD, Activation, Ownership, Nearby Search, Services, and A
 
   const afterDelete = await requestJson(app, `/api/v1/branches/${branch2Id}`);
   assert.equal(afterDelete.status, 404);
+
+  // 9. Branch role self-service profile creation, GET /my, PATCH /my, and duplicate prevention
+  await requestJson(app, "/api/v1/users/branch", {
+    method: "POST",
+    token: adminToken,
+    body: {
+      name: "Uttara Owner",
+      email: "uttara@carwash.com",
+      password: "branch123",
+    },
+  });
+  const uttaraLogin = await requestJson(app, "/api/v1/users/branch/login", {
+    method: "POST",
+    body: { email: "uttara@carwash.com", password: "branch123" },
+  });
+  const uttaraToken = uttaraLogin.data.data.token;
+  const uttaraUserId = uttaraLogin.data.data.userId.toString();
+
+  // Before creating branch profile, GET /my returns 404
+  const beforeMyBranch = await requestJson(app, "/api/v1/branches/my", {
+    token: uttaraToken,
+  });
+  assert.equal(beforeMyBranch.status, 404);
+
+  // Cannot create branch for another userId
+  const hijackAttempt = await requestJson(app, "/branches", {
+    method: "POST",
+    token: uttaraToken,
+    body: {
+      name: "Uttara Auto Spa",
+      phone: "01755555555",
+      email: "uttara.spa@carwash.com",
+      address: "Sector 7",
+      city: "Dhaka",
+      area: "Uttara",
+      location: { coordinates: [90.3995, 23.8759] },
+      userId: branch1UserId,
+    },
+  });
+  assert.equal(hijackAttempt.status, 403);
+
+  // Branch user creates their own branch profile via POST /branches (and auto-links)
+  const selfCreateRes = await requestJson(app, "/branches", {
+    method: "POST",
+    token: uttaraToken,
+    body: {
+      name: "Uttara Auto Spa",
+      phone: "01755555555",
+      email: "uttara.spa@carwash.com",
+      address: "Sector 7",
+      city: "Dhaka",
+      area: "Uttara",
+      location: { coordinates: [90.3995, 23.8759] },
+    },
+  });
+  assert.equal(selfCreateRes.status, 201);
+  assert.equal(selfCreateRes.data.data.userId, uttaraUserId);
+  assert.equal(selfCreateRes.data.data.ownerName, "Uttara Owner");
+
+  // Branch user cannot create a second branch profile
+  const secondSelfCreate = await requestJson(app, "/api/v1/branches", {
+    method: "POST",
+    token: uttaraToken,
+    body: {
+      name: "Uttara Second Spa",
+      phone: "01766666666",
+      email: "uttara2.spa@carwash.com",
+      address: "Sector 11",
+      city: "Dhaka",
+      area: "Uttara",
+      location: { coordinates: [90.39, 23.87] },
+    },
+  });
+  assert.equal(secondSelfCreate.status, 409);
+
+  // Branch user can read and update their own profile via /my
+  const myBranchGet = await requestJson(app, "/api/v1/branches/my", {
+    token: uttaraToken,
+  });
+  assert.equal(myBranchGet.status, 200);
+  assert.equal(myBranchGet.data.data.name, "Uttara Auto Spa");
+
+  const myBranchPatch = await requestJson(app, "/api/v1/branches/my", {
+    method: "PATCH",
+    token: uttaraToken,
+    body: { description: "Full detailing in Uttara" },
+  });
+  assert.equal(myBranchPatch.status, 200);
+  assert.equal(myBranchPatch.data.data.description, "Full detailing in Uttara");
+
+  // 10. Categories CRUD & free-named branch service creation (without serviceId)
+  const custCreateCategory = await requestJson(app, "/api/v1/categories", {
+    method: "POST",
+    token: customerToken,
+    body: { name: "VIP Care" },
+  });
+  assert.equal(custCreateCategory.status, 403);
+
+  const createCatRes = await requestJson(app, "/api/v1/categories", {
+    method: "POST",
+    token: uttaraToken,
+    body: { name: "Ceramic & Polish", description: "Gloss & protection" },
+  });
+  assert.equal(createCatRes.status, 201);
+  const categoryId = createCatRes.data.data._id.toString();
+
+  const listCats = await requestJson(app, "/api/v1/services/categories");
+  assert.equal(listCats.status, 200);
+  assert.equal(listCats.data.data.length, 1);
+  assert.equal(listCats.data.data[0].name, "Ceramic & Polish");
+
+  const uttaraBranchId = selfCreateRes.data.data._id.toString();
+
+  // Branch freely names its own service directly on POST /branches/:branchId/services
+  const freeServiceRes = await requestJson(
+    app,
+    `/api/v1/branches/${uttaraBranchId}/services`,
+    {
+      method: "POST",
+      token: uttaraToken,
+      body: {
+        name: "Uttara Mirror Polish",
+        slug: "uttara-mirror-polish",
+        description: "Multi-stage paint gloss polish",
+        categoryId,
+        image: "/services/mirror-polish.jpg",
+        price: 1500,
+        duration: 90,
+      },
+    },
+  );
+  assert.equal(freeServiceRes.status, 201);
+  assert.equal(freeServiceRes.data.data.name, "Uttara Mirror Polish");
+  assert.equal(freeServiceRes.data.data.slug, "uttara-mirror-polish");
+  assert.equal(freeServiceRes.data.data.category, "Ceramic & Polish");
+  assert.equal(freeServiceRes.data.data.image, "/services/mirror-polish.jpg");
+  assert.equal(freeServiceRes.data.data.price, 1500);
+  const freeServiceId = freeServiceRes.data.data.serviceId;
+
+  const uttaraServices = await requestJson(
+    app,
+    `/api/v1/branches/${uttaraBranchId}/services`,
+  );
+  assert.equal(uttaraServices.status, 200);
+  assert.equal(uttaraServices.data.data.length, 1);
+  assert.equal(uttaraServices.data.data[0].name, "Uttara Mirror Polish");
+  assert.equal(uttaraServices.data.data[0].slug, "uttara-mirror-polish");
+
+  // GET /api/v1/services enriches minPrice, maxPrice, branchCount
+  const enrichedList = await requestJson(
+    app,
+    "/api/v1/services?search=Mirror",
+  );
+  assert.equal(enrichedList.status, 200);
+  assert.equal(enrichedList.data.data[0].minPrice, 1500);
+  assert.equal(enrichedList.data.data[0].maxPrice, 1500);
+  assert.equal(enrichedList.data.data[0].branchCount, 1);
+
+  // Rename & update category on the branch service
+  const renameRes = await requestJson(
+    app,
+    `/api/v1/branches/${uttaraBranchId}/services/${freeServiceId}`,
+    {
+      method: "PATCH",
+      token: uttaraToken,
+      body: {
+        name: "Uttara Diamond Polish",
+        category: "Detailing",
+        price: 1800,
+      },
+    },
+  );
+  assert.equal(renameRes.status, 200);
+
+  const afterRename = await requestJson(
+    app,
+    `/api/v1/branches/${uttaraBranchId}/services`,
+  );
+  assert.equal(afterRename.data.data[0].name, "Uttara Diamond Polish");
+  assert.equal(afterRename.data.data[0].category, "Detailing");
+  assert.equal(afterRename.data.data[0].price, 1800);
+
+  // Removing branch service also removes branch-owned service doc
+  const removeFreeSvc = await requestJson(
+    app,
+    `/api/v1/branches/${uttaraBranchId}/services/${freeServiceId}`,
+    {
+      method: "DELETE",
+      token: uttaraToken,
+    },
+  );
+  assert.equal(removeFreeSvc.status, 200);
+
+  const getDeletedService = await requestJson(
+    app,
+    `/api/v1/services/${freeServiceId}`,
+  );
+  assert.equal(getDeletedService.status, 404);
+
+  // 11. Priceless global service requires branch-level price when linked
+  const pricelessGlobalInsert = await db.collection("services").insertOne({
+    name: "Engine Degrease",
+    description: "Deep engine degreasing",
+    duration: 45,
+    category: "Special",
+    isActive: true,
+    isGlobal: true,
+    branchId: null,
+  });
+  const pricelessGlobalId = pricelessGlobalInsert.insertedId.toString();
+
+  const linkWithoutPrice = await requestJson(
+    app,
+    `/api/v1/branches/${uttaraBranchId}/services`,
+    {
+      method: "POST",
+      token: uttaraToken,
+      body: { serviceId: pricelessGlobalId },
+    },
+  );
+  assert.equal(linkWithoutPrice.status, 400);
+
+  const linkWithPrice = await requestJson(
+    app,
+    `/api/v1/branches/${uttaraBranchId}/services`,
+    {
+      method: "POST",
+      token: uttaraToken,
+      body: { serviceId: pricelessGlobalId, price: 950 },
+    },
+  );
+  assert.equal(linkWithPrice.status, 201);
+
+  const branchSvcList = await requestJson(
+    app,
+    `/api/v1/branches/${uttaraBranchId}/services`,
+  );
+  assert.equal(branchSvcList.data.data[0].price, 950);
+  assert.equal(branchSvcList.data.data[0].basePrice, null);
 });

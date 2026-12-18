@@ -85,68 +85,7 @@ test("Phases 3, 9, 10, 11 & 404 Handler: Services, Reviews, Dashboards, and Noti
     })
   ).data.data.token;
 
-  // 1. Phase 3: Service categories, images, duration, active/inactive status
-  const svc1Res = await requestJson(app, "/api/v1/services", {
-    method: "POST",
-    token: adminToken,
-    body: {
-      name: "Ceramic Coating",
-      description: "Long-lasting exterior protection",
-      price: 2500,
-      duration: 120,
-      category: "Detailing",
-      image: "/services/ceramic.jpg",
-      isActive: true,
-    },
-  });
-  assert.equal(svc1Res.status, 201);
-  assert.equal(svc1Res.data.data.category, "Detailing");
-  assert.equal(svc1Res.data.data.duration, 120);
-  const serviceId = svc1Res.data.data._id.toString();
-
-  const svc2Res = await requestJson(app, "/api/v1/services", {
-    method: "POST",
-    token: adminToken,
-    body: {
-      name: "Old Seasonal Wash",
-      description: "Seasonal offer",
-      price: 400,
-      duration: 30,
-      category: "Seasonal",
-      image: "/services/old.jpg",
-      isActive: false,
-    },
-  });
-  assert.equal(svc2Res.status, 201);
-  const inactiveServiceId = svc2Res.data.data._id.toString();
-
-  const publicServices = await requestJson(
-    app,
-    "/api/v1/services?category=detailing",
-  );
-  assert.equal(publicServices.status, 200);
-  assert.equal(publicServices.data.totalServices, 1);
-
-  const adminAllServices = await requestJson(
-    app,
-    "/api/v1/services?includeInactive=true",
-    { token: adminToken },
-  );
-  assert.equal(adminAllServices.data.totalServices, 2);
-
-  const activateSvc2 = await requestJson(
-    app,
-    `/api/v1/services/${inactiveServiceId}/status`,
-    {
-      method: "PATCH",
-      token: adminToken,
-      body: { isActive: true },
-    },
-  );
-  assert.equal(activateSvc2.status, 200);
-  assert.equal(activateSvc2.data.data.isActive, true);
-
-  // Setup customers, branches, bookings, and verified payment
+  // Setup customers and branch account first so branch creates its own services
   await requestJson(app, "/api/v1/users/register", {
     method: "POST",
     body: { name: "Jane Doe", email: "jane@example.com", password: "password123" },
@@ -201,11 +140,97 @@ test("Phases 3, 9, 10, 11 & 404 Handler: Services, Reviews, Dashboards, and Noti
     })
   ).data.data.token;
 
-  await requestJson(app, `/api/v1/branches/${branchId}/services`, {
+  // 1. Phase 3: Only branch role can create services (admin & customer get 403)
+  const adminCreateSvcDenied = await requestJson(app, "/api/v1/services", {
+    method: "POST",
+    token: adminToken,
+    body: {
+      name: "Admin Attempt",
+      description: "Should fail",
+      price: 500,
+    },
+  });
+  assert.equal(adminCreateSvcDenied.status, 403);
+
+  const custCreateSvcDenied = await requestJson(app, "/api/v1/services", {
+    method: "POST",
+    token: custToken,
+    body: {
+      name: "Customer Attempt",
+      description: "Should fail",
+      price: 500,
+    },
+  });
+  assert.equal(custCreateSvcDenied.status, 403);
+
+  const svc1Res = await requestJson(app, "/api/v1/services", {
     method: "POST",
     token: branchToken,
-    body: { serviceId, price: 2200, isAvailable: true },
+    body: {
+      name: "Ceramic Coating",
+      description: "Long-lasting exterior protection",
+      price: 2200,
+      duration: 120,
+      category: "Detailing",
+      image: "/services/ceramic.jpg",
+      isActive: true,
+    },
   });
+  assert.equal(svc1Res.status, 201);
+  assert.equal(svc1Res.data.data.category, "Detailing");
+  assert.equal(svc1Res.data.data.duration, 120);
+  const serviceId = svc1Res.data.data._id.toString();
+
+  const svc2Res = await requestJson(app, "/api/v1/services", {
+    method: "POST",
+    token: branchToken,
+    body: {
+      name: "Old Seasonal Wash",
+      description: "Seasonal offer",
+      price: 400,
+      duration: 30,
+      category: "Seasonal",
+      image: "/services/old.jpg",
+      isActive: false,
+    },
+  });
+  assert.equal(svc2Res.status, 201);
+  const inactiveServiceId = svc2Res.data.data._id.toString();
+
+  const publicServices = await requestJson(
+    app,
+    "/api/v1/services?category=detailing",
+  );
+  assert.equal(publicServices.status, 200);
+  assert.equal(publicServices.data.totalServices, 1);
+
+  const adminAllServices = await requestJson(
+    app,
+    "/api/v1/services?includeInactive=true&sort=price_desc",
+    { token: adminToken },
+  );
+  assert.equal(adminAllServices.data.totalServices, 2);
+  assert.equal(adminAllServices.data.data[0].name, "Ceramic Coating");
+  assert.equal(adminAllServices.data.data[1].name, "Old Seasonal Wash");
+
+  const sortedAsc = await requestJson(
+    app,
+    "/api/v1/services?includeInactive=true&sortBy=price&sort=asc",
+    { token: adminToken },
+  );
+  assert.equal(sortedAsc.data.data[0].name, "Old Seasonal Wash");
+
+  const activateSvc2 = await requestJson(
+    app,
+    `/api/v1/services/${inactiveServiceId}/status`,
+    {
+      method: "PATCH",
+      token: branchToken,
+      body: { isActive: true },
+    },
+  );
+  assert.equal(activateSvc2.status, 200);
+  assert.equal(activateSvc2.data.data.isActive, true);
 
   await requestJson(app, `/api/v1/branches/${branchId}/availability`, {
     method: "PUT",

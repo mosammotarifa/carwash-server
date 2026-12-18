@@ -181,11 +181,34 @@ const validateNearbyQuery = [
 
 const validateUpsertBranchService = [
   body("serviceId")
+    .optional()
     .trim()
-    .notEmpty()
-    .withMessage("serviceId is required")
     .isMongoId()
     .withMessage("Please provide a valid serviceId"),
+  body("name")
+    .if((value, { req }) => !req.body.serviceId)
+    .trim()
+    .notEmpty()
+    .withMessage("Service name is required when serviceId is not provided"),
+  body("slug")
+    .optional()
+    .trim()
+    .matches(/^[a-z0-9]+(?:-[a-z0-9]+)*$/)
+    .withMessage("Slug must contain lowercase letters, numbers, and hyphens"),
+  body("description").optional().trim(),
+  body("category").optional().trim(),
+  body("categoryId")
+    .optional()
+    .trim()
+    .isMongoId()
+    .withMessage("Please provide a valid categoryId"),
+  body("image").optional().trim(),
+  body("price")
+    .if((value, { req }) => !req.body.serviceId)
+    .exists({ values: "null" })
+    .withMessage("price is required when creating a new branch service")
+    .isFloat({ min: 0.01 })
+    .withMessage("price must be greater than 0"),
   body("price")
     .optional()
     .isFloat({ min: 0.01 })
@@ -203,6 +226,24 @@ const validateUpsertBranchService = [
 
 const validateUpdateBranchService = [
   requireNonEmptyBody,
+  body("name")
+    .optional()
+    .trim()
+    .notEmpty()
+    .withMessage("Service name cannot be empty"),
+  body("slug")
+    .optional()
+    .trim()
+    .matches(/^[a-z0-9]+(?:-[a-z0-9]+)*$/)
+    .withMessage("Slug must contain lowercase letters, numbers, and hyphens"),
+  body("description").optional().trim(),
+  body("category").optional().trim(),
+  body("categoryId")
+    .optional()
+    .trim()
+    .isMongoId()
+    .withMessage("Please provide a valid categoryId"),
+  body("image").optional().trim(),
   body("price")
     .optional()
     .isFloat({ min: 0.01 })

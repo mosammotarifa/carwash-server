@@ -18,36 +18,38 @@ const {
   validateUpdateService,
   validateServiceStatus,
 } = require("../middlewares/service.validation");
+const { getAllCategories } = require("../controllers/category.controllers");
 
 const serviceRouter = express.Router();
 
+serviceRouter.get("/categories", optionalAuth, getAllCategories);
 serviceRouter.get("/", optionalAuth, getAllServices);
 serviceRouter.get("/:id", optionalAuth, getServiceById);
 serviceRouter.post(
   "/",
   verifyToken,
-  verifyRole(ROLES.ADMIN),
+  verifyRole(ROLES.BRANCH),
   validateService,
   createService,
 );
 serviceRouter.patch(
   "/:id",
   verifyToken,
-  verifyRole(ROLES.ADMIN),
+  verifyRole(ROLES.BRANCH),
   validateUpdateService,
   updateService,
 );
 serviceRouter.patch(
   "/:id/status",
   verifyToken,
-  verifyRole(ROLES.ADMIN),
+  verifyRole(ROLES.BRANCH),
   validateServiceStatus,
   updateServiceStatus,
 );
 serviceRouter.delete(
   "/:id",
   verifyToken,
-  verifyRole(ROLES.ADMIN),
+  verifyRole(ROLES.BRANCH),
   deleteService,
 );
 

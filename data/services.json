@@ -1,39 +1,102 @@
-
 [
   {
     "name": "Basic Car Wash",
+    "slug": "basic-car-wash",
     "description": "Exterior hand wash with gentle shampoo and clean water.",
-    "price": 300,
     "duration": 30,
     "category": "Exterior",
     "image": "/services/basic-wash.jpg",
-    "isActive": true
+    "isActive": true,
+    "isGlobal": true
   },
   {
     "name": "Premium Car Wash",
+    "slug": "premium-car-wash",
     "description": "Complete exterior wash with interior vacuum cleaning.",
-    "price": 700,
     "duration": 60,
     "category": "Premium",
     "image": "/services/premium-wash.jpg",
-    "isActive": true
+    "isActive": true,
+    "isGlobal": true
   },
   {
-    "name": "Interior Cleaning",
-    "description": "Deep interior cleaning with vacuum and dashboard polishing.",
-    "price": 500,
-    "duration": 45,
+    "name": "Interior Deep Cleaning",
+    "slug": "interior-deep-cleaning",
+    "description": "Deep interior cleaning with vacuum, seat stain removal, and dashboard polishing.",
+    "duration": 60,
     "category": "Interior",
     "image": "/services/interior-cleaning.jpg",
-    "isActive": true
+    "isActive": true,
+    "isGlobal": true
+  },
+  {
+    "name": "Exterior Detailing",
+    "slug": "exterior-detailing",
+    "description": "Thorough exterior decontamination, clay bar treatment, and paint gloss restoration.",
+    "duration": 75,
+    "category": "Exterior",
+    "image": "/services/exterior-detailing.jpg",
+    "isActive": true,
+    "isGlobal": true
+  },
+  {
+    "name": "Ceramic Coating",
+    "slug": "ceramic-coating",
+    "description": "Protective hydrophobic ceramic coating for long-lasting shine and UV protection.",
+    "duration": 180,
+    "category": "Detailing",
+    "image": "/services/ceramic-coating.jpg",
+    "isActive": true,
+    "isGlobal": true
   },
   {
     "name": "Engine Bay Cleaning",
-    "description": "Careful cleaning of the engine bay to remove dirt and grease.",
-    "price": 800,
+    "slug": "engine-bay-cleaning",
+    "description": "Careful degreasing and cleaning of the engine bay.",
     "duration": 40,
     "category": "Special",
     "image": "/services/engine-cleaning.jpg",
-    "isActive": true
+    "isActive": true,
+    "isGlobal": true
+  },
+  {
+    "name": "Car Waxing",
+    "slug": "car-waxing",
+    "description": "Hand-applied protective carnauba wax for deep gloss and water beading.",
+    "duration": 45,
+    "category": "Exterior",
+    "image": "/services/car-waxing.jpg",
+    "isActive": true,
+    "isGlobal": true
+  },
+  {
+    "name": "Tire and Wheel Cleaning",
+    "slug": "tire-and-wheel-cleaning",
+    "description": "Deep brake-dust removal, alloy wheel scrubbing, and tire dressing.",
+    "duration": 30,
+    "category": "Exterior",
+    "image": "/services/tire-wheel-cleaning.jpg",
+    "isActive": true,
+    "isGlobal": true
+  },
+  {
+    "name": "Full Car Detailing",
+    "slug": "full-car-detailing",
+    "description": "Complete bumper-to-bumper interior and exterior detailing package.",
+    "duration": 150,
+    "category": "Detailing",
+    "image": "/services/full-detailing.jpg",
+    "isActive": true,
+    "isGlobal": true
+  },
+  {
+    "name": "AC Vent Cleaning",
+    "slug": "ac-vent-cleaning",
+    "description": "Antibacterial AC vent and duct sanitization to remove odors and dust.",
+    "duration": 35,
+    "category": "Interior",
+    "image": "/services/ac-vent-cleaning.jpg",
+    "isActive": true,
+    "isGlobal": true
   }
 ]

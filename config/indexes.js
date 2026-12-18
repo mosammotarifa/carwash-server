@@ -7,6 +7,7 @@ const { getVehicleCollection } = require("../models/vehicle.models");
 const { getPaymentCollection } = require("../models/payment.models");
 const { getReviewCollection } = require("../models/review.models");
 const { getNotificationCollection } = require("../models/notification.models");
+const { getCategoryCollection } = require("../models/category.models");
 
 /**
  * Ensures MongoDB indexes exist for geospatial branch discovery, unique slugs,
@@ -22,6 +23,7 @@ const ensureDatabaseIndexes = async (db) => {
   const payments = getPaymentCollection(db);
   const reviews = getReviewCollection(db);
   const notifications = getNotificationCollection(db);
+  const categories = getCategoryCollection(db);
 
   await Promise.all([
     branches.createIndex({ location: "2dsphere" }),
@@ -66,6 +68,7 @@ const ensureDatabaseIndexes = async (db) => {
     reviews.createIndex({ branchId: 1, createdAt: -1 }),
     reviews.createIndex({ serviceId: 1, createdAt: -1 }),
     notifications.createIndex({ userId: 1, createdAt: -1 }),
+    categories.createIndex({ slug: 1 }, { unique: true }),
   ]);
 };
 

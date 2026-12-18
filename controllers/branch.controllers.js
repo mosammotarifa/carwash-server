@@ -3,6 +3,7 @@ const { getBranchCollection } = require("../models/branch.models");
 const { getBranchServiceCollection } = require("../models/branchService.models");
 const { getAvailabilityCollection } = require("../models/availability.models");
 const { getServiceCollection } = require("../models/service.models");
+const { getCategoryCollection } = require("../models/category.models");
 const { getBookingCollection } = require("../models/booking.models");
 const { getUserCollection } = require("../models/user.models");
 const { ROLES, normalizeRole } = require("../utils/constants");
@@ -72,8 +73,39 @@ const createBranch = async (req, res, next) => {
       });
     }
 
-    if (userId) {
-      await verifyBranchUserLink(db, userId);
+    if (req.user.role === ROLES.BRANCH) {
+      if (userId && userId.trim() !== req.user.userId) {
+        return res.status(403).send({
+          success: false,
+          message: "Branch accounts can only create a branch for themselves",
+        });
+      }
+
+      const existingOwnBranch = await branchCollection.findOne({
+        $or: [
+          ...(req.user.branchId && ObjectId.isValid(req.user.branchId)
+            ? [{ _id: new ObjectId(req.user.branchId) }]
+            : []),
+          { userId: req.user.userId },
+        ],
+      });
+      if (existingOwnBranch) {
+        return res.status(409).send({
+          success: false,
+          message: "You already have a branch profile",
+        });
+      }
+    }
+
+    const targetUserId =
+      req.user.role === ROLES.BRANCH
+        ? req.user.userId
+        : userId
+          ? userId.trim()
+          : null;
+
+    if (targetUserId && req.user.role === ROLES.ADMIN) {
+      await verifyBranchUserLink(db, targetUserId);
     }
 
     const [lng, lat] = location.coordinates.map(Number);
@@ -96,8 +128,12 @@ const createBranch = async (req, res, next) => {
         coordinates: [lng, lat],
       },
       openingHours: Array.isArray(openingHours) ? openingHours : [],
-      ownerName: ownerName ? ownerName.trim() : "",
-      ...(userId && { userId: userId.trim() }),
+      ownerName: ownerName
+        ? ownerName.trim()
+        : req.user.role === ROLES.BRANCH
+          ? req.user.name || ""
+          : "",
+      ...(targetUserId && { userId: targetUserId }),
       isActive: true,
       createdAt: now,
       updatedAt: now,
@@ -106,9 +142,9 @@ const createBranch = async (req, res, next) => {
     const result = await branchCollection.insertOne(branchDoc);
     const createdBranchId = result.insertedId.toString();
 
-    if (userId) {
+    if (targetUserId) {
       await userCollection.updateOne(
-        { _id: new ObjectId(userId) },
+        { _id: new ObjectId(targetUserId) },
         { $set: { branchId: createdBranchId, updatedAt: now } },
       );
     }
@@ -120,6 +156,41 @@ const createBranch = async (req, res, next) => {
         _id: result.insertedId,
         ...branchDoc,
       },
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+const findBranchForUser = async (db, user) => {
+  const branchCollection = getBranchCollection(db);
+  const query =
+    user.branchId && ObjectId.isValid(user.branchId)
+      ? {
+          $or: [
+            { _id: new ObjectId(user.branchId) },
+            { userId: user.userId },
+          ],
+        }
+      : { userId: user.userId };
+  return branchCollection.findOne(query);
+};
+
+const getMyBranch = async (req, res, next) => {
+  try {
+    const db = req.app.locals.db;
+    const branch = await findBranchForUser(db, req.user);
+    if (!branch) {
+      return res.status(404).send({
+        success: false,
+        message: "Branch profile not found",
+      });
+    }
+
+    res.status(200).send({
+      success: true,
+      message: "Branch profile retrieved successfully",
+      data: branch,
     });
   } catch (error) {
     next(error);
@@ -348,6 +419,24 @@ const updateBranch = async (req, res, next) => {
   }
 };
 
+const updateMyBranch = async (req, res, next) => {
+  try {
+    const db = req.app.locals.db;
+    const branch = await findBranchForUser(db, req.user);
+    if (!branch) {
+      return res.status(404).send({
+        success: false,
+        message: "Branch profile not found",
+      });
+    }
+
+    req.branch = branch;
+    return updateBranch(req, res, next);
+  } catch (error) {
+    next(error);
+  }
+};
+
 const updateBranchStatus = async (req, res, next) => {
   try {
     const db = req.app.locals.db;
@@ -485,11 +574,13 @@ const getBranchServices = async (req, res, next) => {
           branchId: bs.branchId,
           serviceId: bs.serviceId,
           name: globalService.name,
+          slug: globalService.slug || slugify(globalService.name),
           description: globalService.description,
           category: globalService.category || null,
+          categoryId: globalService.categoryId || null,
           image: globalService.image || null,
-          price: bs.price ?? globalService.price,
-          basePrice: globalService.price,
+          price: bs.price ?? globalService.price ?? null,
+          basePrice: globalService.price ?? null,
           duration: bs.duration ?? globalService.duration ?? null,
           isAvailable: bs.isAvailable,
           updatedAt: bs.updatedAt,
@@ -507,13 +598,104 @@ const getBranchServices = async (req, res, next) => {
   }
 };
 
+const resolveCategory = async (db, { category, categoryId }) => {
+  if (categoryId) {
+    const categoryCollection = getCategoryCollection(db);
+    const catDoc = await categoryCollection.findOne({
+      _id: new ObjectId(categoryId),
+    });
+    if (!catDoc) {
+      const err = new Error("Category not found");
+      err.status = 404;
+      throw err;
+    }
+    return { category: catDoc.name, categoryId };
+  }
+  return {
+    category: category ? category.trim() : "General",
+    categoryId: null,
+  };
+};
+
 const upsertBranchService = async (req, res, next) => {
   try {
     const db = req.app.locals.db;
     const branchServiceCollection = getBranchServiceCollection(db);
     const serviceCollection = getServiceCollection(db);
     const { branchId } = req.params;
-    const { serviceId, price, duration, isAvailable } = req.body;
+    const {
+      serviceId,
+      name,
+      slug,
+      description,
+      category,
+      categoryId,
+      image,
+      price,
+      duration,
+      isAvailable,
+    } = req.body;
+
+    const now = new Date();
+
+    // Free-named service creation directly on the branch when serviceId is omitted
+    if (!serviceId) {
+      const resolvedCat = await resolveCategory(db, { category, categoryId });
+      const availableFlag = isAvailable !== undefined ? isAvailable : true;
+      const normalizedSlug = slug ? slug.trim().toLowerCase() : slugify(name);
+
+      const newServiceDoc = {
+        name: name.trim(),
+        slug: normalizedSlug,
+        description: description ? description.trim() : "",
+        price: Number(price),
+        duration: duration !== undefined ? Number(duration) : 30,
+        category: resolvedCat.category,
+        ...(resolvedCat.categoryId && { categoryId: resolvedCat.categoryId }),
+        image: image ? image.trim() : "",
+        isActive: availableFlag,
+        branchId,
+        userId: req.user.userId,
+        createdAt: now,
+        updatedAt: now,
+      };
+
+      const serviceInsert = await serviceCollection.insertOne(newServiceDoc);
+      const newServiceId = serviceInsert.insertedId.toString();
+
+      const branchServiceDoc = {
+        branchId,
+        serviceId: newServiceId,
+        price: newServiceDoc.price,
+        duration: newServiceDoc.duration,
+        isAvailable: availableFlag,
+        createdAt: now,
+        updatedAt: now,
+      };
+      const bsInsert = await branchServiceCollection.insertOne(branchServiceDoc);
+
+      return res.status(201).send({
+        success: true,
+        message: "Branch service created successfully",
+        data: {
+          _id: bsInsert.insertedId,
+          branchId,
+          serviceId: newServiceId,
+          name: newServiceDoc.name,
+          slug: newServiceDoc.slug,
+          description: newServiceDoc.description,
+          category: newServiceDoc.category,
+          categoryId: newServiceDoc.categoryId || null,
+          image: newServiceDoc.image,
+          price: branchServiceDoc.price,
+          basePrice: newServiceDoc.price,
+          duration: branchServiceDoc.duration,
+          isAvailable: branchServiceDoc.isAvailable,
+          createdAt: now,
+          updatedAt: now,
+        },
+      });
+    }
 
     const globalService = await serviceCollection.findOne({
       _id: new ObjectId(serviceId),
@@ -525,11 +707,23 @@ const upsertBranchService = async (req, res, next) => {
       });
     }
 
-    const now = new Date();
+    const existing = await branchServiceCollection.findOne({ branchId, serviceId });
+    const resolvedPrice =
+      price !== undefined
+        ? Number(price)
+        : (existing?.price ?? globalService.price);
+
+    if (!Number.isFinite(resolvedPrice) || resolvedPrice <= 0) {
+      return res.status(400).send({
+        success: false,
+        message: "price is required for this branch service",
+      });
+    }
+
     const updateDoc = {
       branchId,
       serviceId,
-      price: price !== undefined ? Number(price) : globalService.price,
+      price: resolvedPrice,
       ...(duration !== undefined
         ? { duration: Number(duration) }
         : globalService.duration !== undefined
@@ -539,7 +733,6 @@ const upsertBranchService = async (req, res, next) => {
       updatedAt: now,
     };
 
-    const existing = await branchServiceCollection.findOne({ branchId, serviceId });
     if (existing) {
       const updated = await branchServiceCollection.findOneAndUpdate(
         { _id: existing._id },
@@ -570,6 +763,7 @@ const updateBranchService = async (req, res, next) => {
   try {
     const db = req.app.locals.db;
     const branchServiceCollection = getBranchServiceCollection(db);
+    const serviceCollection = getServiceCollection(db);
     const { branchId, serviceId } = req.params;
 
     if (!ObjectId.isValid(serviceId)) {
@@ -579,6 +773,7 @@ const updateBranchService = async (req, res, next) => {
       });
     }
 
+    const now = new Date();
     const updateFields = {
       ...(req.body.price !== undefined && { price: Number(req.body.price) }),
       ...(req.body.duration !== undefined && {
@@ -587,7 +782,7 @@ const updateBranchService = async (req, res, next) => {
       ...(req.body.isAvailable !== undefined && {
         isAvailable: req.body.isAvailable,
       }),
-      updatedAt: new Date(),
+      updatedAt: now,
     };
 
     const updated = await branchServiceCollection.findOneAndUpdate(
@@ -601,6 +796,42 @@ const updateBranchService = async (req, res, next) => {
         success: false,
         message: "Branch service not found",
       });
+    }
+
+    // Keep branch-owned service document in sync if fields like name/slug/category/price changed
+    const serviceSync = {
+      ...(req.body.name !== undefined && { name: req.body.name.trim() }),
+      ...(req.body.slug !== undefined && {
+        slug: req.body.slug.trim().toLowerCase(),
+      }),
+      ...(req.body.description !== undefined && {
+        description: req.body.description.trim(),
+      }),
+      ...(req.body.image !== undefined && { image: req.body.image.trim() }),
+      ...(req.body.price !== undefined && { price: Number(req.body.price) }),
+      ...(req.body.duration !== undefined && {
+        duration: Number(req.body.duration),
+      }),
+      ...(req.body.isAvailable !== undefined && {
+        isActive: req.body.isAvailable,
+      }),
+    };
+    if (req.body.category !== undefined || req.body.categoryId !== undefined) {
+      const resolvedCat = await resolveCategory(db, {
+        category: req.body.category,
+        categoryId: req.body.categoryId,
+      });
+      serviceSync.category = resolvedCat.category;
+      if (resolvedCat.categoryId) {
+        serviceSync.categoryId = resolvedCat.categoryId;
+      }
+    }
+    if (Object.keys(serviceSync).length > 0) {
+      serviceSync.updatedAt = now;
+      await serviceCollection.updateOne(
+        { _id: new ObjectId(serviceId), branchId },
+        { $set: serviceSync },
+      );
     }
 
     res.status(200).send({
@@ -617,6 +848,7 @@ const removeBranchService = async (req, res, next) => {
   try {
     const db = req.app.locals.db;
     const branchServiceCollection = getBranchServiceCollection(db);
+    const serviceCollection = getServiceCollection(db);
     const { branchId, serviceId } = req.params;
 
     if (!ObjectId.isValid(serviceId)) {
@@ -637,6 +869,8 @@ const removeBranchService = async (req, res, next) => {
         message: "Branch service not found",
       });
     }
+
+    await serviceCollection.deleteOne({ _id: new ObjectId(serviceId), branchId });
 
     res.status(200).send({
       success: true,
@@ -849,10 +1083,12 @@ const getBranchAvailableDates = async (req, res, next) => {
 
 module.exports = {
   createBranch,
+  getMyBranch,
   getAllBranches,
   getNearbyBranches,
   getBranchById,
   updateBranch,
+  updateMyBranch,
   updateBranchStatus,
   deleteBranch,
   getBranchServices,

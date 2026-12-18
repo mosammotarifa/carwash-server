@@ -121,6 +121,7 @@ carwash-server/
 ├── controllers/
 │   ├── booking.controllers.js
 │   ├── branch.controllers.js
+│   ├── category.controllers.js
 │   ├── dashboard.controllers.js
 │   ├── notification.controllers.js
 │   ├── payment.controllers.js
@@ -136,6 +137,7 @@ carwash-server/
 │   ├── auth.middleware.js
 │   ├── booking.validation.js
 │   ├── branch.validation.js
+│   ├── category.validation.js
 │   ├── error.middleware.js
 │   ├── not-found.middleware.js
 │   ├── payment.validation.js
@@ -149,6 +151,7 @@ carwash-server/
 │   ├── booking.models.js
 │   ├── branch.models.js
 │   ├── branchService.models.js
+│   ├── category.models.js
 │   ├── notification.models.js
 │   ├── payment.models.js
 │   ├── review.models.js
@@ -161,6 +164,7 @@ carwash-server/
 ├── routes/
 │   ├── booking.routes.js
 │   ├── branch.routes.js
+│   ├── category.routes.js
 │   ├── dashboard.routes.js
 │   ├── notification.routes.js
 │   ├── payment.routes.js
@@ -181,6 +185,7 @@ carwash-server/
 │   ├── availability.js
 │   ├── constants.js
 │   ├── notifications.js
+│   ├── seedCategories.js
 │   └── seedServices.js
 │
 ├── .gitignore
@@ -230,7 +235,7 @@ carwash-server/
 - [x] Create service controller.
 - [x] Create service routes.
 - [x] Create service validation.
-- [x] Implement service creation.
+- [x] Implement service creation. (Restricted exclusively to the `branch` role; auto-links to the branch's `branchServices` when a branch profile exists.)
 - [x] Implement service listing.
 - [x] Implement single service details.
 - [x] Implement service update.
@@ -295,7 +300,7 @@ Implementation tasks:
 - [x] Create branch routes.
 - [x] Create branch validation.
 - [x] Create branch registration/creation logic.
-- [x] Implement admin-only branch creation.
+- [x] Implement admin-only and branch self-service branch creation (`POST /api/v1/branches`, `GET/PATCH /api/v1/branches/my`).
 - [x] Implement branch login/account association.
 - [x] Implement branch profile update.
 - [x] Implement branch listing.
@@ -646,8 +651,9 @@ Base URL: `/api/v1`
 | Module | Main endpoints |
 |---|---|
 | Users | `/users/register`, `/users/login`, `/users/profile` |
-| Branches | `/branches`, `/branches/:id`, `/branches/nearby` |
-| Services | `/services`, `/services/:id` |
+| Branches | `/branches`, `/branches/my`, `/branches/:id`, `/branches/nearby` |
+| Services | `/services`, `/services/categories`, `/services/:id` |
+| Categories | `/categories`, `/categories/:id` |
 | Branch services | `/branches/:branchId/services` |
 | Vehicles | `/vehicles`, `/vehicles/my` |
 | Bookings | `/bookings`, `/bookings/my`, `/bookings/:id` |
@@ -807,8 +813,6 @@ Follow this exact order for the remaining backend work:
 **Remaining:** Live Stripe test-mode & Postman end-to-end verification against live MongoDB, plus Section 7/8 Frontend (Next.js App Router).
 
 **Next development task: Configure live `.env` credentials (`STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, optional SMTP mailer), run Postman verification against live MongoDB + Stripe test mode, and build the Next.js frontend.**
-
-The next major module will be Branch Management, because the entire booking system depends on branch ownership and location.
 
 ---
 

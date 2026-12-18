@@ -249,19 +249,26 @@ test("Phase 2 Auth, Roles, Branch Accounts, Profile, Password, Status, and RBAC"
   assert.equal(singleUser.data.data.password, undefined);
 
   // 9. RBAC & isolation checks across services and bookings
-  const branchCreateService = await requestJson(app, "/api/v1/services", {
-    method: "POST",
-    token: branchToken,
-    body: { name: "Wax", description: "Body wax", price: 400 },
-  });
-  assert.equal(branchCreateService.status, 403);
-
   const adminCreateService = await requestJson(app, "/api/v1/services", {
     method: "POST",
     token: adminToken,
     body: { name: "Wax", description: "Body wax", price: 400 },
   });
-  assert.equal(adminCreateService.status, 201);
+  assert.equal(adminCreateService.status, 403);
+
+  const customerCreateService = await requestJson(app, "/api/v1/services", {
+    method: "POST",
+    token: customerToken,
+    body: { name: "Wax", description: "Body wax", price: 400 },
+  });
+  assert.equal(customerCreateService.status, 403);
+
+  const branchCreateService = await requestJson(app, "/api/v1/services", {
+    method: "POST",
+    token: branchToken,
+    body: { name: "Wax", description: "Body wax", price: 400 },
+  });
+  assert.equal(branchCreateService.status, 201);
 
   const branchBookings = await requestJson(app, "/api/v1/bookings", {
     token: branchToken,

@@ -3,8 +3,9 @@ const express = require("express");
 const cors = require("cors");
 const { connectDB } = require("./config/db");
 const { ensureDatabaseIndexes } = require("./config/indexes");
-
+const { seedCategories } = require("./utils/seedCategories");
 const { seedServices } = require("./utils/seedServices");
+
 const { serviceRouter } = require("./routes/service.routers");
 const { errorHandler } = require("./middlewares/error.middleware");
 const { notFoundHandler } = require("./middlewares/not-found.middleware");
@@ -16,6 +17,7 @@ const { paymentRouter } = require("./routes/payment.routes");
 const { reviewRouter } = require("./routes/review.routes");
 const { dashboardRouter } = require("./routes/dashboard.routes");
 const { notificationRouter } = require("./routes/notification.routes");
+const { categoryRouter } = require("./routes/category.routes");
 const { handleStripeWebhook } = require("./controllers/payment.controllers");
 
 const createApp = (db = null, options = {}) => {
@@ -57,6 +59,7 @@ const createApp = (db = null, options = {}) => {
   app.use("/api/v1/reviews", reviewRouter);
   app.use("/api/v1/dashboard", dashboardRouter);
   app.use("/api/v1/notifications", notificationRouter);
+  app.use("/api/v1/categories", categoryRouter);
 
   // backward-compatible route mounts
   app.use("/service", serviceRouter);
@@ -68,6 +71,7 @@ const createApp = (db = null, options = {}) => {
   app.use("/reviews", reviewRouter);
   app.use("/dashboard", dashboardRouter);
   app.use("/notifications", notificationRouter);
+  app.use("/categories", categoryRouter);
 
   // home
   app.get("/", async (req, res) => {
@@ -90,8 +94,9 @@ const startServer = async () => {
   try {
     const db = await connectDB();
     await ensureDatabaseIndexes(db);
-    const app = createApp(db);
+    await seedCategories(db);
     await seedServices(db);
+    const app = createApp(db);
     app.listen(port, () => {
       console.log("server successfull connected");
     });
