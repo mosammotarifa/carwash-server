@@ -1,10 +1,13 @@
-const { verifyToken } = require("../middlewares/auth.middleware");
+const { verifyToken, verifyRole } = require("../middlewares/auth.middleware");
 const express = require("express");
+const { ROLES } = require("../utils/constants");
 const {
   createBooking,
   getAllBookings,
   getAllBookingById,
   updateBooking,
+  updateBookingStatus,
+  cancelBooking,
   deletedBooking,
   getBookingStats,
   getServiceBookingStats,
@@ -12,13 +15,81 @@ const {
 const {
   validateBooking,
   validateUpdateBooking,
+  validateBookingStatus,
+  validateCancelBooking,
 } = require("../middlewares/booking.validation");
+
 const bookingRouter = express.Router();
-bookingRouter.post("/", verifyToken, validateBooking, createBooking);
-bookingRouter.get("/", verifyToken, getAllBookings);
-bookingRouter.get("/stats", verifyToken, getBookingStats);
-bookingRouter.get("/service-stats", verifyToken, getServiceBookingStats);
-bookingRouter.get("/:id", verifyToken, getAllBookingById);
-bookingRouter.patch("/:id", verifyToken, validateUpdateBooking, updateBooking);
-bookingRouter.delete("/:id", verifyToken, deletedBooking);
+
+bookingRouter.post(
+  "/",
+  verifyToken,
+  verifyRole(ROLES.CUSTOMER, ROLES.ADMIN),
+  validateBooking,
+  createBooking,
+);
+bookingRouter.get(
+  "/",
+  verifyToken,
+  verifyRole(ROLES.CUSTOMER, ROLES.BRANCH, ROLES.ADMIN),
+  getAllBookings,
+);
+bookingRouter.get(
+  "/my",
+  verifyToken,
+  verifyRole(ROLES.CUSTOMER),
+  getAllBookings,
+);
+bookingRouter.get(
+  "/branch",
+  verifyToken,
+  verifyRole(ROLES.BRANCH, ROLES.ADMIN),
+  getAllBookings,
+);
+bookingRouter.get(
+  "/stats",
+  verifyToken,
+  verifyRole(ROLES.CUSTOMER, ROLES.BRANCH, ROLES.ADMIN),
+  getBookingStats,
+);
+bookingRouter.get(
+  "/service-stats",
+  verifyToken,
+  verifyRole(ROLES.CUSTOMER, ROLES.BRANCH, ROLES.ADMIN),
+  getServiceBookingStats,
+);
+bookingRouter.get(
+  "/:id",
+  verifyToken,
+  verifyRole(ROLES.CUSTOMER, ROLES.BRANCH, ROLES.ADMIN),
+  getAllBookingById,
+);
+bookingRouter.patch(
+  "/:id",
+  verifyToken,
+  verifyRole(ROLES.CUSTOMER, ROLES.BRANCH, ROLES.ADMIN),
+  validateUpdateBooking,
+  updateBooking,
+);
+bookingRouter.patch(
+  "/:id/status",
+  verifyToken,
+  verifyRole(ROLES.BRANCH, ROLES.ADMIN),
+  validateBookingStatus,
+  updateBookingStatus,
+);
+bookingRouter.patch(
+  "/:id/cancel",
+  verifyToken,
+  verifyRole(ROLES.CUSTOMER, ROLES.BRANCH, ROLES.ADMIN),
+  validateCancelBooking,
+  cancelBooking,
+);
+bookingRouter.delete(
+  "/:id",
+  verifyToken,
+  verifyRole(ROLES.CUSTOMER, ROLES.ADMIN),
+  deletedBooking,
+);
+
 module.exports = { bookingRouter };
