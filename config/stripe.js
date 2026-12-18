@@ -11,7 +11,7 @@ const getStripeClient = (req) => {
     return req.app.locals.stripe;
   }
 
-  const secretKey = process.env.STRIPE_SECRET_KEY;
+  const secretKey = (process.env.STRIPE_SECRET_KEY || "").trim();
   if (!secretKey) {
     const error = new Error("STRIPE_SECRET_KEY is missing from environment variables");
     error.status = 500;
