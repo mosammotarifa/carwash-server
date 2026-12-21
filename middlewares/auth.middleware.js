@@ -57,12 +57,24 @@ const verifyToken = async (req, res, next) => {
       });
     }
 
+    const normalizedRole = normalizeRole(user.role);
+    let resolvedBranchId = user.branchId ? user.branchId.toString() : null;
+
+    if (normalizedRole === ROLES.BRANCH && !resolvedBranchId) {
+      const ownBranch = await getBranchCollection(db).findOne({
+        userId: user._id.toString(),
+      });
+      if (ownBranch) {
+        resolvedBranchId = ownBranch._id.toString();
+      }
+    }
+
     req.user = {
       userId: user._id.toString(),
       name: user.name,
       email: user.email,
-      role: normalizeRole(user.role),
-      branchId: user.branchId ? user.branchId.toString() : null,
+      role: normalizedRole,
+      branchId: resolvedBranchId,
       isActive: user.isActive !== false,
     };
 

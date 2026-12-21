@@ -235,7 +235,7 @@ carwash-server/
 - [x] Create service controller.
 - [x] Create service routes.
 - [x] Create service validation.
-- [x] Implement service creation. (Restricted exclusively to the `branch` role; auto-links to the branch's `branchServices` when a branch profile exists.)
+- [x] Implement service creation. (Restricted exclusively to the `branch` role; `admin` can edit, manage status, and delete services, while `branch` owners can create and manage their own.)
 - [x] Implement service listing.
 - [x] Implement single service details.
 - [x] Implement service update.
@@ -658,7 +658,7 @@ Base URL: `/api/v1`
 | Vehicles | `/vehicles`, `/vehicles/my` |
 | Bookings | `/bookings`, `/bookings/my`, `/bookings/:id` |
 | Availability | `/branches/:branchId/availability` |
-| Payments | `/payments/create-checkout`, `/payments/my` |
+| Payments | `/payments/create-checkout`, `/payments/verify-session`, `/payments/:id/status`, `/payments/my` |
 | Reviews | `/reviews`, `/reviews/branch/:branchId` |
 | Dashboard | `/dashboard/admin`, `/dashboard/branch`, `/dashboard/customer` |
 

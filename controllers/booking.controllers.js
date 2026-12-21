@@ -18,6 +18,10 @@ const {
   NOTIFICATION_TYPES,
   dispatchNotification,
 } = require("../utils/notifications");
+const {
+  syncPendingStripePayments,
+  syncBookingPaymentRecord,
+} = require("./payment.controllers");
 
 /**
  * Enforces role-based ownership scoping on booking queries:
@@ -233,7 +237,7 @@ const createBooking = async (req, res, next) => {
       branchName: branch.name,
       serviceId,
       branchServiceId: branchService._id.toString(),
-      serviceName: globalService.name,
+      serviceName: branchService.name || globalService.name,
       price: serverPrice,
       duration: serverDuration,
       vehicleId: resolvedVehicleId,
@@ -328,6 +332,14 @@ const getAllBookings = async (req, res, next) => {
         : {}),
     });
 
+    await syncPendingStripePayments({
+      app: req.app,
+      db,
+      filter: buildBookingScopeFilter(req.user, {
+        ...(branchIdFilter && { branchId: branchIdFilter }),
+      }),
+    });
+
     const totalBookings = await bookingCollection.countDocuments(filter);
     const totalPages = Math.ceil(totalBookings / limit);
     const sort = req.query.sort === "oldest" ? 1 : -1;
@@ -378,6 +390,12 @@ const getAllBookingById = async (req, res, next) => {
       _id: new ObjectId(id),
     });
 
+    await syncPendingStripePayments({
+      app: req.app,
+      db,
+      filter: buildBookingScopeFilter(req.user, { bookingId: id }),
+    });
+
     const result = await bookingCollection.findOne(filter);
     if (!result) {
       return res.status(404).send({
@@ -419,10 +437,17 @@ const updateBooking = async (req, res, next) => {
     }
 
     const currentStatus = existing.bookingStatus || existing.status;
+    const isAdminOrBranch =
+      req.user.role === ROLES.ADMIN || req.user.role === ROLES.BRANCH;
+    const hasOnlyPaymentStatus =
+      req.body.paymentStatus !== undefined &&
+      Object.keys(req.body).every((k) => k === "paymentStatus" || k === "note");
+
     if (
       [BOOKING_STATUSES.COMPLETED, BOOKING_STATUSES.CANCELLED].includes(
         currentStatus,
-      )
+      ) &&
+      !(isAdminOrBranch && hasOnlyPaymentStatus)
     ) {
       return res.status(400).send({
         success: false,
@@ -454,20 +479,36 @@ const updateBooking = async (req, res, next) => {
       updateFields.slotNumber = slotNumber;
     }
 
-    if (Object.keys(updateFields).length === 0) {
+    let updated = existing;
+    if (Object.keys(updateFields).length > 0) {
+      updateFields.updatedAt = new Date();
+      updated = await bookingCollection.findOneAndUpdate(
+        filter,
+        { $set: updateFields },
+        { returnDocument: "after" },
+      );
+    }
+
+    if (isAdminOrBranch && req.body.paymentStatus !== undefined) {
+      updated = await syncBookingPaymentRecord({
+        app: req.app,
+        db,
+        booking: updated,
+        nextStatus: req.body.paymentStatus,
+        user: req.user,
+        note: req.body.note ? req.body.note.trim() : "",
+      });
+    }
+
+    if (
+      Object.keys(updateFields).length === 0 &&
+      !(isAdminOrBranch && req.body.paymentStatus !== undefined)
+    ) {
       return res.status(400).send({
         success: false,
         message: "No updatable booking fields provided",
       });
     }
-
-    updateFields.updatedAt = new Date();
-
-    const updated = await bookingCollection.findOneAndUpdate(
-      filter,
-      { $set: updateFields },
-      { returnDocument: "after" },
-    );
 
     res.status(200).send({
       success: true,
@@ -484,7 +525,8 @@ const updateBookingStatus = async (req, res, next) => {
     const db = req.app.locals.db;
     const bookingCollection = getBookingCollection(db);
     const { id } = req.params;
-    const { bookingStatus, note } = req.body;
+    const bookingStatus = req.body.bookingStatus ?? req.body.status;
+    const { paymentStatus, note } = req.body;
 
     if (!ObjectId.isValid(id)) {
       return res.status(400).send({
@@ -504,58 +546,76 @@ const updateBookingStatus = async (req, res, next) => {
       });
     }
 
-    const currentStatus = existing.bookingStatus || existing.status || BOOKING_STATUSES.PENDING_PAYMENT;
-    const allowedNext = ALLOWED_STATUS_TRANSITIONS[currentStatus] || [];
+    let updated = existing;
 
-    if (!allowedNext.includes(bookingStatus)) {
-      return res.status(400).send({
-        success: false,
-        message: `Invalid status transition from ${currentStatus} to ${bookingStatus}`,
-      });
+    if (bookingStatus) {
+      const currentStatus =
+        existing.bookingStatus ||
+        existing.status ||
+        BOOKING_STATUSES.PENDING_PAYMENT;
+      const allowedNext = ALLOWED_STATUS_TRANSITIONS[currentStatus] || [];
+
+      if (!allowedNext.includes(bookingStatus)) {
+        return res.status(400).send({
+          success: false,
+          message: `Invalid status transition from ${currentStatus} to ${bookingStatus}`,
+        });
+      }
+
+      const now = new Date();
+      const historyEntry = {
+        status: bookingStatus,
+        changedBy: req.user.userId,
+        role: req.user.role,
+        note: note ? note.trim() : `Status changed to ${bookingStatus}`,
+        changedAt: now,
+      };
+
+      const nextHistory = [...(existing.statusHistory || []), historyEntry];
+
+      updated = await bookingCollection.findOneAndUpdate(
+        filter,
+        {
+          $set: {
+            bookingStatus,
+            status: bookingStatus,
+            statusHistory: nextHistory,
+            updatedAt: now,
+          },
+        },
+        { returnDocument: "after" },
+      );
+
+      const statusNotificationMap = {
+        [BOOKING_STATUSES.CONFIRMED]: NOTIFICATION_TYPES.BOOKING_CONFIRMATION,
+        [BOOKING_STATUSES.CANCELLED]: NOTIFICATION_TYPES.BOOKING_CANCELLATION,
+        [BOOKING_STATUSES.COMPLETED]: NOTIFICATION_TYPES.BOOKING_COMPLETION,
+      };
+      if (statusNotificationMap[bookingStatus]) {
+        await dispatchNotification({
+          app: req.app,
+          db,
+          userId: existing.userId,
+          type: statusNotificationMap[bookingStatus],
+          context: {
+            bookingId: id,
+            serviceName: existing.serviceName,
+            branchName: existing.branchName,
+            bookingDate: existing.bookingDate,
+            bookingTime: existing.bookingTime,
+          },
+        });
+      }
     }
 
-    const now = new Date();
-    const historyEntry = {
-      status: bookingStatus,
-      changedBy: req.user.userId,
-      role: req.user.role,
-      note: note ? note.trim() : `Status changed to ${bookingStatus}`,
-      changedAt: now,
-    };
-
-    const nextHistory = [...(existing.statusHistory || []), historyEntry];
-
-    const updated = await bookingCollection.findOneAndUpdate(
-      filter,
-      {
-        $set: {
-          bookingStatus,
-          status: bookingStatus,
-          statusHistory: nextHistory,
-          updatedAt: now,
-        },
-      },
-      { returnDocument: "after" },
-    );
-
-    const statusNotificationMap = {
-      [BOOKING_STATUSES.CONFIRMED]: NOTIFICATION_TYPES.BOOKING_CONFIRMATION,
-      [BOOKING_STATUSES.CANCELLED]: NOTIFICATION_TYPES.BOOKING_CANCELLATION,
-      [BOOKING_STATUSES.COMPLETED]: NOTIFICATION_TYPES.BOOKING_COMPLETION,
-    };
-    if (statusNotificationMap[bookingStatus]) {
-      await dispatchNotification({
+    if (paymentStatus) {
+      updated = await syncBookingPaymentRecord({
         app: req.app,
         db,
-        userId: existing.userId,
-        type: statusNotificationMap[bookingStatus],
-        context: {
-          bookingId: id,
-          serviceName: existing.serviceName,
-          branchName: existing.branchName,
-          bookingDate: existing.bookingDate,
-          bookingTime: existing.bookingTime,
-        },
+        booking: updated,
+        nextStatus: paymentStatus,
+        user: req.user,
+        note: note ? note.trim() : "",
       });
     }
 

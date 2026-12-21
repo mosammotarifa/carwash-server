@@ -15,38 +15,34 @@ const handleValidationErrors = (message) => (req, res, next) => {
 const validateService = [
   body("name").trim().notEmpty().withMessage("service name is required"),
   body("slug")
-    .optional()
+    .optional({ values: "falsy" })
     .trim()
     .matches(/^[a-z0-9]+(?:-[a-z0-9]+)*$/)
     .withMessage("Slug must contain lowercase letters, numbers, and hyphens"),
-  body("description").optional().trim(),
+  body("description").optional({ values: "falsy" }).trim(),
   body("price")
-    .optional()
+    .optional({ values: "falsy" })
     .isFloat({ min: 0.01 })
     .withMessage("Price must be greater than 0"),
   body("duration")
-    .optional()
+    .optional({ values: "falsy" })
     .isInt({ min: 1 })
     .withMessage("Duration must be at least 1 minute"),
-  body("category")
-    .optional()
-    .trim()
-    .notEmpty()
-    .withMessage("Category cannot be empty"),
+  body("category").optional({ values: "falsy" }).trim(),
   body("categoryId")
-    .optional()
+    .optional({ values: "falsy" })
     .trim()
     .isMongoId()
     .withMessage("Please provide a valid categoryId"),
-  body("image")
-    .optional()
-    .trim()
-    .notEmpty()
-    .withMessage("Image path or URL cannot be empty"),
+  body("image").optional({ values: "falsy" }).trim(),
   body("isActive")
     .optional()
-    .isBoolean({ strict: true })
+    .isBoolean()
     .withMessage("isActive must be a boolean"),
+  body("isAvailable")
+    .optional()
+    .isBoolean()
+    .withMessage("isAvailable must be a boolean"),
   handleValidationErrors("Validation failed"),
 ];
 
@@ -57,38 +53,34 @@ const validateUpdateService = [
     .notEmpty()
     .withMessage("Services name cannot be empty"),
   body("slug")
-    .optional()
+    .optional({ values: "falsy" })
     .trim()
     .matches(/^[a-z0-9]+(?:-[a-z0-9]+)*$/)
     .withMessage("Slug must contain lowercase letters, numbers, and hyphens"),
-  body("description").optional().trim(),
+  body("description").optional({ values: "falsy" }).trim(),
   body("price")
-    .optional()
+    .optional({ values: "falsy" })
     .isFloat({ min: 0.01 })
     .withMessage("price must be greater than 0"),
   body("duration")
-    .optional()
+    .optional({ values: "falsy" })
     .isInt({ min: 1 })
     .withMessage("duration must be at least 1 minute"),
-  body("category")
-    .optional()
-    .trim()
-    .notEmpty()
-    .withMessage("category cannot be empty"),
+  body("category").optional({ values: "falsy" }).trim(),
   body("categoryId")
-    .optional()
+    .optional({ values: "falsy" })
     .trim()
     .isMongoId()
     .withMessage("Please provide a valid categoryId"),
-  body("image")
-    .optional()
-    .trim()
-    .notEmpty()
-    .withMessage("image cannot be empty"),
+  body("image").optional({ values: "falsy" }).trim(),
   body("isActive")
     .optional()
-    .isBoolean({ strict: true })
+    .isBoolean()
     .withMessage("isActive must be a boolean"),
+  body("isAvailable")
+    .optional()
+    .isBoolean()
+    .withMessage("isAvailable must be a boolean"),
   (req, res, next) => {
     if (!req.body || Object.keys(req.body).length === 0) {
       return res.status(400).send({
@@ -105,7 +97,7 @@ const validateServiceStatus = [
   body("isActive")
     .exists({ values: "null" })
     .withMessage("isActive is required")
-    .isBoolean({ strict: true })
+    .isBoolean()
     .withMessage("isActive must be a boolean"),
   handleValidationErrors("Service status validation failed"),
 ];

@@ -1,4 +1,7 @@
 const { body, validationResult } = require("express-validator");
+const { PAYMENT_STATUSES } = require("../utils/constants");
+
+const VALID_PAYMENT_STATUSES = Object.values(PAYMENT_STATUSES);
 
 const handleValidationErrors = (message) => (req, res, next) => {
   const errors = validationResult(req);
@@ -38,6 +41,34 @@ const validateCreateCheckout = [
   handleValidationErrors("Checkout validation failed"),
 ];
 
+const validateVerifySession = [
+  (req, res, next) => {
+    const rawId = req.body?.sessionId || req.body?.checkoutSessionId;
+    if (typeof rawId !== "string" || rawId.trim() === "") {
+      return res.status(400).send({
+        success: false,
+        message: "sessionId or checkoutSessionId is required",
+      });
+    }
+    next();
+  },
+];
+
+const validateUpdatePaymentStatus = [
+  (req, res, next) => {
+    const nextStatus = req.body?.status ?? req.body?.paymentStatus;
+    if (!nextStatus || !VALID_PAYMENT_STATUSES.includes(nextStatus)) {
+      return res.status(400).send({
+        success: false,
+        message: `status must be one of: ${VALID_PAYMENT_STATUSES.join(", ")}`,
+      });
+    }
+    next();
+  },
+  body("note").optional().trim(),
+  handleValidationErrors("Payment status validation failed"),
+];
+
 const validateRefund = [
   body("amount")
     .optional()
@@ -47,4 +78,9 @@ const validateRefund = [
   handleValidationErrors("Refund validation failed"),
 ];
 
-module.exports = { validateCreateCheckout, validateRefund };
+module.exports = {
+  validateCreateCheckout,
+  validateVerifySession,
+  validateUpdatePaymentStatus,
+  validateRefund,
+};

@@ -1,6 +1,6 @@
 const { body, validationResult } = require("express-validator");
 const { isValidIsoDate, TIME_24H_REGEX } = require("../utils/availability");
-const { BOOKING_STATUSES } = require("../utils/constants");
+const { BOOKING_STATUSES, PAYMENT_STATUSES } = require("../utils/constants");
 
 const handleValidationErrors = (message) => (req, res, next) => {
   const errors = validationResult(req);
@@ -69,6 +69,13 @@ const validateBooking = [
     .withMessage("Booking time must use HH:mm 24-hour format"),
   body("address").trim().notEmpty().withMessage("Address is required"),
   body("notes").optional().trim(),
+  body("paymentStatus")
+    .optional()
+    .trim()
+    .isIn(Object.values(PAYMENT_STATUSES))
+    .withMessage(
+      `paymentStatus must be one of: ${Object.values(PAYMENT_STATUSES).join(", ")}`,
+    ),
   (req, res, next) => {
     const errors = validationResult(req);
     if (!errors.isEmpty()) {
@@ -121,6 +128,13 @@ const validateUpdateBooking = [
     .notEmpty()
     .withMessage("Address cannot be empty"),
   body("notes").optional().trim(),
+  body("paymentStatus")
+    .optional()
+    .trim()
+    .isIn(Object.values(PAYMENT_STATUSES))
+    .withMessage(
+      `paymentStatus must be one of: ${Object.values(PAYMENT_STATUSES).join(", ")}`,
+    ),
   (req, res, next) => {
     if (!req.body || Object.keys(req.body).length === 0) {
       return res.status(400).send({
@@ -134,19 +148,41 @@ const validateUpdateBooking = [
 ];
 
 const validateBookingStatus = [
-  body("bookingStatus")
-    .trim()
-    .notEmpty()
-    .withMessage("bookingStatus is required")
-    .isIn([
-      BOOKING_STATUSES.CONFIRMED,
-      BOOKING_STATUSES.IN_PROGRESS,
-      BOOKING_STATUSES.COMPLETED,
-      BOOKING_STATUSES.CANCELLED,
-    ])
-    .withMessage(
-      "bookingStatus must be one of: confirmed, in_progress, completed, cancelled",
-    ),
+  (req, res, next) => {
+    const nextBookingStatus = req.body?.bookingStatus ?? req.body?.status;
+    const nextPaymentStatus = req.body?.paymentStatus;
+    if (!nextBookingStatus && !nextPaymentStatus) {
+      return res.status(400).send({
+        success: false,
+        message: "bookingStatus or paymentStatus is required",
+      });
+    }
+    if (
+      nextBookingStatus &&
+      ![
+        BOOKING_STATUSES.CONFIRMED,
+        BOOKING_STATUSES.IN_PROGRESS,
+        BOOKING_STATUSES.COMPLETED,
+        BOOKING_STATUSES.CANCELLED,
+      ].includes(nextBookingStatus)
+    ) {
+      return res.status(400).send({
+        success: false,
+        message:
+          "bookingStatus must be one of: confirmed, in_progress, completed, cancelled",
+      });
+    }
+    if (
+      nextPaymentStatus &&
+      !Object.values(PAYMENT_STATUSES).includes(nextPaymentStatus)
+    ) {
+      return res.status(400).send({
+        success: false,
+        message: `paymentStatus must be one of: ${Object.values(PAYMENT_STATUSES).join(", ")}`,
+      });
+    }
+    next();
+  },
   body("note").optional().trim(),
   handleValidationErrors("Booking status validation failed"),
 ];

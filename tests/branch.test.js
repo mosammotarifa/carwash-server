@@ -751,4 +751,102 @@ test("Phase 4 Branch CRUD, Activation, Ownership, Nearby Search, Services, and A
   );
   assert.equal(branchSvcList.data.data[0].price, 950);
   assert.equal(branchSvcList.data.data[0].basePrice, null);
+  const linkedRecordId = branchSvcList.data.data[0]._id.toString();
+
+  // Branch can edit linked global service using branchServices _id (and with empty form fields)
+  const editByBsId = await requestJson(
+    app,
+    `/api/v1/branches/${uttaraBranchId}/services/${linkedRecordId}`,
+    {
+      method: "PATCH",
+      token: uttaraToken,
+      body: { price: 990, slug: "", categoryId: "", image: "" },
+    },
+  );
+  assert.equal(editByBsId.status, 200);
+  assert.equal(editByBsId.data.data.price, 990);
+
+  // Branch can also edit via PUT/PATCH /api/v1/services/:id using linkedRecordId (including name/description/nulls)
+  const editViaServicesEndpoint = await requestJson(
+    app,
+    `/api/v1/services/${linkedRecordId}`,
+    {
+      method: "PUT",
+      token: uttaraToken,
+      body: {
+        name: "Uttara Engine Degrease",
+        price: 1050,
+        image: null,
+        description: null,
+      },
+    },
+  );
+  assert.equal(editViaServicesEndpoint.status, 200);
+  assert.equal(editViaServicesEndpoint.data.data.price, 1050);
+  assert.equal(editViaServicesEndpoint.data.data.name, "Uttara Engine Degrease");
+
+  const branchSvcAfterEdit = await requestJson(
+    app,
+    `/api/v1/branches/${uttaraBranchId}/services`,
+  );
+  assert.equal(branchSvcAfterEdit.data.data[0].name, "Uttara Engine Degrease");
+  assert.equal(branchSvcAfterEdit.data.data[0].price, 1050);
+
+  // Branch can edit via PUT /branches/:branchId/services/:serviceId too
+  const putBranchSvc = await requestJson(
+    app,
+    `/api/v1/branches/${uttaraBranchId}/services/${linkedRecordId}`,
+    {
+      method: "PUT",
+      token: uttaraToken,
+      body: { name: "Uttara Engine Spa", price: 1100 },
+    },
+  );
+  assert.equal(putBranchSvc.status, 200);
+  assert.equal(putBranchSvc.data.data.name, "Uttara Engine Spa");
+
+  // Branch-created service can be edited by owning branch via PATCH /api/v1/services/:id
+  const branchOwnSvc = await requestJson(app, "/api/v1/services", {
+    method: "POST",
+    token: uttaraToken,
+    body: {
+      name: "Uttara Quick Rinse",
+      price: 250,
+      duration: 20,
+      category: "Exterior",
+    },
+  });
+  assert.equal(branchOwnSvc.status, 201);
+  const ownSvcId = branchOwnSvc.data.data._id.toString();
+
+  const branchEditOwnSvc = await requestJson(
+    app,
+    `/api/v1/services/${ownSvcId}`,
+    {
+      method: "PATCH",
+      token: uttaraToken,
+      body: {
+        name: "Uttara Super Rinse",
+        price: 300,
+        slug: "",
+        categoryId: "",
+        image: "",
+      },
+    },
+  );
+  assert.equal(branchEditOwnSvc.status, 200);
+  assert.equal(branchEditOwnSvc.data.data.name, "Uttara Super Rinse");
+  assert.equal(branchEditOwnSvc.data.data.price, 300);
+
+  // Other branch still gets 403 trying to edit Uttara's service
+  const otherBranchEditAttempt = await requestJson(
+    app,
+    `/api/v1/services/${ownSvcId}`,
+    {
+      method: "PATCH",
+      token: branch1Token,
+      body: { name: "Hijacked" },
+    },
+  );
+  assert.equal(otherBranchEditAttempt.status, 403);
 });

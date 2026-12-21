@@ -18,6 +18,8 @@ const {
   validateBookingStatus,
   validateCancelBooking,
 } = require("../middlewares/booking.validation");
+const { updateBookingPaymentStatus } = require("../controllers/payment.controllers");
+const { validateUpdatePaymentStatus } = require("../middlewares/payment.validation");
 
 const bookingRouter = express.Router();
 
@@ -77,6 +79,20 @@ bookingRouter.patch(
   verifyRole(ROLES.BRANCH, ROLES.ADMIN),
   validateBookingStatus,
   updateBookingStatus,
+);
+bookingRouter.patch(
+  "/:id/payment-status",
+  verifyToken,
+  verifyRole(ROLES.BRANCH, ROLES.ADMIN),
+  validateUpdatePaymentStatus,
+  updateBookingPaymentStatus,
+);
+bookingRouter.put(
+  "/:id/payment-status",
+  verifyToken,
+  verifyRole(ROLES.BRANCH, ROLES.ADMIN),
+  validateUpdatePaymentStatus,
+  updateBookingPaymentStatus,
 );
 bookingRouter.patch(
   "/:id/cancel",

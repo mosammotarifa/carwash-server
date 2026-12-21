@@ -16,21 +16,30 @@ const createMockStripe = () => {
   let sessionCounter = 0;
   let refundCounter = 0;
   const createdSessions = [];
+  const sessionStates = new Map();
 
   return {
     createdSessions,
+    sessionStates,
     checkout: {
       sessions: {
         async create(params) {
           sessionCounter += 1;
+          const id = `cs_test_${sessionCounter}`;
           const session = {
-            id: `cs_test_${sessionCounter}`,
-            url: `https://checkout.stripe.com/pay/cs_test_${sessionCounter}`,
+            id,
+            url: `https://checkout.stripe.com/pay/${id}`,
             payment_intent: `pi_test_${sessionCounter}`,
+            payment_status: "unpaid",
+            status: "open",
             params,
           };
           createdSessions.push(session);
+          sessionStates.set(id, session);
           return session;
+        },
+        async retrieve(id) {
+          return sessionStates.get(id) || { id, payment_status: "unpaid", status: "open" };
         },
       },
     },
@@ -250,6 +259,8 @@ const setupPaymentTestEnv = async () => {
     c2Token,
     b1Token,
     b2Token,
+    branch1Id,
+    serviceId: serviceId.toString(),
     booking1Id,
     booking2Id,
   };
@@ -264,6 +275,8 @@ test("Phase 8 Stripe Checkout, Webhooks, Duplicate Prevention, History, Refunds,
     c2Token,
     b1Token,
     b2Token,
+    branch1Id,
+    serviceId,
     booking1Id,
     booking2Id,
   } = await setupPaymentTestEnv();
@@ -511,4 +524,154 @@ test("Phase 8 Stripe Checkout, Webhooks, Duplicate Prevention, History, Refunds,
   assert.equal(statsAfterRefund.data.data.refundedPayments, 1);
   assert.equal(statsAfterRefund.data.data.totalRefundedAmount, 500);
   assert.equal(statsAfterRefund.data.data.totalVerifiedRevenue, 0);
+
+  // 11. verify-session updates payment status without needing webhook forwarding
+  const booking3Id = (
+    await requestJson(app, "/api/v1/bookings", {
+      method: "POST",
+      token: c1Token,
+      body: {
+        branchId: branch1Id,
+        serviceId,
+        vehicleInfo: { brand: "Nissan", model: "Sunny", registrationNumber: "DH-3333" },
+        customerName: "Customer One",
+        phone: "01712345678",
+        bookingDate: "2026-12-21",
+        bookingTime: "11:00",
+        address: "Dhaka",
+      },
+    })
+  ).data.data._id.toString();
+
+  const checkout3 = await requestJson(
+    app,
+    "/api/v1/payments/create-checkout",
+    {
+      method: "POST",
+      token: c1Token,
+      body: { bookingId: booking3Id },
+    },
+  );
+  const session3Id = checkout3.data.data.checkoutSessionId;
+  const payment3Id = checkout3.data.data.paymentId.toString();
+
+  // Simulate Stripe Checkout completing on Stripe's side
+  mockStripe.sessionStates.get(session3Id).payment_status = "paid";
+  mockStripe.sessionStates.get(session3Id).status = "complete";
+
+  // Customer 2 cannot verify Customer 1's session
+  const c2VerifyAttempt = await requestJson(
+    app,
+    "/api/v1/payments/verify-session",
+    {
+      method: "POST",
+      token: c2Token,
+      body: { sessionId: session3Id },
+    },
+  );
+  assert.equal(c2VerifyAttempt.status, 403);
+
+  const verifyOk = await requestJson(app, "/api/v1/payments/verify-session", {
+    method: "POST",
+    token: c1Token,
+    body: { sessionId: session3Id },
+  });
+  assert.equal(verifyOk.status, 200);
+  assert.equal(verifyOk.data.data.payment.status, "paid");
+  assert.equal(verifyOk.data.data.booking.paymentStatus, "paid");
+  assert.equal(verifyOk.data.data.booking.bookingStatus, "confirmed");
+
+  // 12. Admin manual payment status update & Branch booking payment-status update
+  const custManualAttempt = await requestJson(
+    app,
+    `/api/v1/payments/${payment3Id}/status`,
+    {
+      method: "PATCH",
+      token: c1Token,
+      body: { status: "pending" },
+    },
+  );
+  assert.equal(custManualAttempt.status, 403);
+
+  const adminManualStatus = await requestJson(
+    app,
+    `/api/v1/payments/${payment3Id}/status`,
+    {
+      method: "PATCH",
+      token: adminToken,
+      body: { status: "pending", note: "Reset for verification" },
+    },
+  );
+  assert.equal(adminManualStatus.status, 200);
+  assert.equal(adminManualStatus.data.data.payment.status, "pending");
+  assert.equal(adminManualStatus.data.data.booking.paymentStatus, "pending");
+
+  // Branch owner marks booking3 as paid directly (e.g. cash/manual confirmation)
+  const b2PaymentStatusAttempt = await requestJson(
+    app,
+    `/api/v1/bookings/${booking3Id}/payment-status`,
+    {
+      method: "PATCH",
+      token: b2Token,
+      body: { paymentStatus: "paid" },
+    },
+  );
+  assert.equal(b2PaymentStatusAttempt.status, 404);
+
+  const b1MarkPaid = await requestJson(
+    app,
+    `/api/v1/bookings/${booking3Id}/payment-status`,
+    {
+      method: "PATCH",
+      token: b1Token,
+      body: { paymentStatus: "paid", note: "Paid at branch counter" },
+    },
+  );
+  assert.equal(b1MarkPaid.status, 200);
+  assert.equal(b1MarkPaid.data.data.paymentStatus, "paid");
+
+  // 13. Branch can also update paymentStatus via PATCH /bookings/:id/status or PATCH /bookings/:id
+  const branchResetPayment = await requestJson(
+    app,
+    `/api/v1/bookings/${booking3Id}/status`,
+    {
+      method: "PATCH",
+      token: b1Token,
+      body: { paymentStatus: "pending" },
+    },
+  );
+  assert.equal(branchResetPayment.status, 200);
+  assert.equal(branchResetPayment.data.data.paymentStatus, "pending");
+
+  const branchPatchPayment = await requestJson(
+    app,
+    `/api/v1/bookings/${booking3Id}`,
+    {
+      method: "PATCH",
+      token: b1Token,
+      body: { paymentStatus: "paid" },
+    },
+  );
+  assert.equal(branchPatchPayment.status, 200);
+  assert.equal(branchPatchPayment.data.data.paymentStatus, "paid");
+
+  // 14. Auto-reconciliation syncs pending Stripe Checkout sessions when listing bookings/payments
+  const ckAuto = await requestJson(app, "/api/v1/payments/create-checkout", {
+    method: "POST",
+    token: c2Token,
+    body: { bookingId: booking2Id },
+  });
+  const autoSessionId = ckAuto.data.data.checkoutSessionId;
+  mockStripe.sessionStates.get(autoSessionId).payment_status = "paid";
+  mockStripe.sessionStates.get(autoSessionId).status = "complete";
+
+  // Simply fetching customer's bookings automatically reconciles Stripe Checkout status
+  const autoSyncedBooking = await requestJson(
+    app,
+    `/api/v1/bookings/${booking2Id}`,
+    { token: c2Token },
+  );
+  assert.equal(autoSyncedBooking.status, 200);
+  assert.equal(autoSyncedBooking.data.data.paymentStatus, "paid");
+  assert.equal(autoSyncedBooking.data.data.bookingStatus, "confirmed");
 });

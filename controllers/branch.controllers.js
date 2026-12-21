@@ -569,16 +569,17 @@ const getBranchServices = async (req, res, next) => {
         if (!globalService) return null;
         if (!includeUnavailable && globalService.isActive === false) return null;
 
+        const resolvedName = bs.name ?? globalService.name;
         return {
           _id: bs._id,
           branchId: bs.branchId,
           serviceId: bs.serviceId,
-          name: globalService.name,
-          slug: globalService.slug || slugify(globalService.name),
-          description: globalService.description,
-          category: globalService.category || null,
-          categoryId: globalService.categoryId || null,
-          image: globalService.image || null,
+          name: resolvedName,
+          slug: bs.slug || globalService.slug || slugify(resolvedName),
+          description: bs.description ?? globalService.description,
+          category: bs.category ?? globalService.category ?? null,
+          categoryId: bs.categoryId ?? globalService.categoryId ?? null,
+          image: bs.image ?? globalService.image ?? null,
           price: bs.price ?? globalService.price ?? null,
           basePrice: globalService.price ?? null,
           duration: bs.duration ?? globalService.duration ?? null,
@@ -759,6 +760,16 @@ const upsertBranchService = async (req, res, next) => {
   }
 };
 
+const findBranchServiceRecord = async (branchServiceCollection, branchId, serviceIdOrRecordId) => {
+  return branchServiceCollection.findOne({
+    branchId,
+    $or: [
+      { serviceId: serviceIdOrRecordId },
+      { _id: new ObjectId(serviceIdOrRecordId) },
+    ],
+  });
+};
+
 const updateBranchService = async (req, res, next) => {
   try {
     const db = req.app.locals.db;
@@ -773,50 +784,52 @@ const updateBranchService = async (req, res, next) => {
       });
     }
 
-    const now = new Date();
-    const updateFields = {
-      ...(req.body.price !== undefined && { price: Number(req.body.price) }),
-      ...(req.body.duration !== undefined && {
-        duration: Number(req.body.duration),
-      }),
-      ...(req.body.isAvailable !== undefined && {
-        isAvailable: req.body.isAvailable,
-      }),
-      updatedAt: now,
-    };
-
-    const updated = await branchServiceCollection.findOneAndUpdate(
-      { branchId, serviceId },
-      { $set: updateFields },
-      { returnDocument: "after" },
+    const existing = await findBranchServiceRecord(
+      branchServiceCollection,
+      branchId,
+      serviceId,
     );
 
-    if (!updated) {
+    if (!existing) {
       return res.status(404).send({
         success: false,
         message: "Branch service not found",
       });
     }
 
-    // Keep branch-owned service document in sync if fields like name/slug/category/price changed
+    const resolvedAvailable =
+      req.body.isAvailable !== undefined
+        ? req.body.isAvailable === true || req.body.isAvailable === "true"
+        : req.body.isActive !== undefined
+          ? req.body.isActive === true || req.body.isActive === "true"
+          : undefined;
+
+    const now = new Date();
     const serviceSync = {
-      ...(req.body.name !== undefined && { name: req.body.name.trim() }),
-      ...(req.body.slug !== undefined && {
-        slug: req.body.slug.trim().toLowerCase(),
-      }),
-      ...(req.body.description !== undefined && {
+      ...(typeof req.body.name === "string" &&
+        req.body.name.trim() !== "" && { name: req.body.name.trim() }),
+      ...(typeof req.body.slug === "string" &&
+        req.body.slug.trim() !== "" && {
+          slug: req.body.slug.trim().toLowerCase(),
+        }),
+      ...(typeof req.body.description === "string" && {
         description: req.body.description.trim(),
       }),
-      ...(req.body.image !== undefined && { image: req.body.image.trim() }),
-      ...(req.body.price !== undefined && { price: Number(req.body.price) }),
-      ...(req.body.duration !== undefined && {
-        duration: Number(req.body.duration),
-      }),
-      ...(req.body.isAvailable !== undefined && {
-        isActive: req.body.isAvailable,
+      ...(typeof req.body.image === "string" && { image: req.body.image.trim() }),
+      ...(req.body.price !== undefined &&
+        req.body.price !== "" &&
+        req.body.price !== null && { price: Number(req.body.price) }),
+      ...(req.body.duration !== undefined &&
+        req.body.duration !== "" &&
+        req.body.duration !== null && {
+          duration: Number(req.body.duration),
+        }),
+      ...(resolvedAvailable !== undefined && {
+        isActive: resolvedAvailable,
       }),
     };
-    if (req.body.category !== undefined || req.body.categoryId !== undefined) {
+
+    if (req.body.category || req.body.categoryId) {
       const resolvedCat = await resolveCategory(db, {
         category: req.body.category,
         categoryId: req.body.categoryId,
@@ -826,18 +839,73 @@ const updateBranchService = async (req, res, next) => {
         serviceSync.categoryId = resolvedCat.categoryId;
       }
     }
-    if (Object.keys(serviceSync).length > 0) {
-      serviceSync.updatedAt = now;
-      await serviceCollection.updateOne(
-        { _id: new ObjectId(serviceId), branchId },
-        { $set: serviceSync },
-      );
+
+    const updateFields = {
+      ...(serviceSync.name !== undefined && { name: serviceSync.name }),
+      ...(serviceSync.slug !== undefined && { slug: serviceSync.slug }),
+      ...(serviceSync.description !== undefined && {
+        description: serviceSync.description,
+      }),
+      ...(serviceSync.image !== undefined && { image: serviceSync.image }),
+      ...(serviceSync.category !== undefined && {
+        category: serviceSync.category,
+      }),
+      ...(serviceSync.categoryId !== undefined && {
+        categoryId: serviceSync.categoryId,
+      }),
+      ...(serviceSync.price !== undefined && { price: serviceSync.price }),
+      ...(serviceSync.duration !== undefined && {
+        duration: serviceSync.duration,
+      }),
+      ...(resolvedAvailable !== undefined && {
+        isAvailable: resolvedAvailable,
+      }),
+      updatedAt: now,
+    };
+
+    const updated = await branchServiceCollection.findOneAndUpdate(
+      { _id: existing._id },
+      { $set: updateFields },
+      { returnDocument: "after" },
+    );
+
+    let mergedData = updated;
+    if (ObjectId.isValid(existing.serviceId)) {
+      const globalService = await serviceCollection.findOne({
+        _id: new ObjectId(existing.serviceId),
+      });
+      if (globalService) {
+        if (Object.keys(serviceSync).length > 0) {
+          serviceSync.updatedAt = now;
+          await serviceCollection.updateOne(
+            { _id: globalService._id, branchId },
+            { $set: serviceSync },
+          );
+        }
+        const resolvedName = updated.name ?? serviceSync.name ?? globalService.name;
+        mergedData = {
+          _id: updated._id,
+          branchId: updated.branchId,
+          serviceId: updated.serviceId,
+          name: resolvedName,
+          slug: updated.slug || serviceSync.slug || globalService.slug || slugify(resolvedName),
+          description: updated.description ?? serviceSync.description ?? globalService.description,
+          category: updated.category ?? serviceSync.category ?? globalService.category ?? null,
+          categoryId: updated.categoryId ?? serviceSync.categoryId ?? globalService.categoryId ?? null,
+          image: updated.image ?? serviceSync.image ?? globalService.image ?? null,
+          price: updated.price ?? globalService.price ?? null,
+          basePrice: globalService.price ?? null,
+          duration: updated.duration ?? globalService.duration ?? null,
+          isAvailable: updated.isAvailable,
+          updatedAt: updated.updatedAt,
+        };
+      }
     }
 
     res.status(200).send({
       success: true,
       message: "Branch service updated successfully",
-      data: updated,
+      data: mergedData,
     });
   } catch (error) {
     next(error);
@@ -858,19 +926,27 @@ const removeBranchService = async (req, res, next) => {
       });
     }
 
-    const result = await branchServiceCollection.deleteOne({
+    const existing = await findBranchServiceRecord(
+      branchServiceCollection,
       branchId,
       serviceId,
-    });
+    );
 
-    if (result.deletedCount === 0) {
+    if (!existing) {
       return res.status(404).send({
         success: false,
         message: "Branch service not found",
       });
     }
 
-    await serviceCollection.deleteOne({ _id: new ObjectId(serviceId), branchId });
+    const result = await branchServiceCollection.deleteOne({ _id: existing._id });
+
+    if (ObjectId.isValid(existing.serviceId)) {
+      await serviceCollection.deleteOne({
+        _id: new ObjectId(existing.serviceId),
+        branchId,
+      });
+    }
 
     res.status(200).send({
       success: true,

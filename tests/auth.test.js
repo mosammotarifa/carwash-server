@@ -269,6 +269,52 @@ test("Phase 2 Auth, Roles, Branch Accounts, Profile, Password, Status, and RBAC"
     body: { name: "Wax", description: "Body wax", price: 400 },
   });
   assert.equal(branchCreateService.status, 201);
+  const createdServiceId = branchCreateService.data.data._id.toString();
+
+  // Admin can edit, manage status, and delete services (but not create)
+  const adminUpdateService = await requestJson(
+    app,
+    `/api/v1/services/${createdServiceId}`,
+    {
+      method: "PATCH",
+      token: adminToken,
+      body: { name: "Wax Pro", price: 450 },
+    },
+  );
+  assert.equal(adminUpdateService.status, 200);
+  assert.equal(adminUpdateService.data.data.name, "Wax Pro");
+
+  const adminStatusService = await requestJson(
+    app,
+    `/api/v1/services/${createdServiceId}/status`,
+    {
+      method: "PATCH",
+      token: adminToken,
+      body: { isActive: false },
+    },
+  );
+  assert.equal(adminStatusService.status, 200);
+  assert.equal(adminStatusService.data.data.isActive, false);
+
+  const customerDeleteService = await requestJson(
+    app,
+    `/api/v1/services/${createdServiceId}`,
+    {
+      method: "DELETE",
+      token: customerToken,
+    },
+  );
+  assert.equal(customerDeleteService.status, 403);
+
+  const adminDeleteService = await requestJson(
+    app,
+    `/api/v1/services/${createdServiceId}`,
+    {
+      method: "DELETE",
+      token: adminToken,
+    },
+  );
+  assert.equal(adminDeleteService.status, 200);
 
   const branchBookings = await requestJson(app, "/api/v1/bookings", {
     token: branchToken,

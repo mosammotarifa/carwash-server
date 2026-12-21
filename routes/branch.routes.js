@@ -84,7 +84,7 @@ branchRouter.delete(
   deleteBranch,
 );
 
-// Branch-specific services (branch owners only)
+// Branch-specific services (creation is branch-only; branch owner or admin can manage/remove)
 branchRouter.get("/:branchId/services", optionalAuth, getBranchServices);
 branchRouter.post(
   "/:branchId/services",
@@ -97,7 +97,15 @@ branchRouter.post(
 branchRouter.patch(
   "/:branchId/services/:serviceId",
   verifyToken,
-  verifyRole(ROLES.BRANCH),
+  verifyRole(ROLES.BRANCH, ROLES.ADMIN),
+  verifyBranchOwnership,
+  validateUpdateBranchService,
+  updateBranchService,
+);
+branchRouter.put(
+  "/:branchId/services/:serviceId",
+  verifyToken,
+  verifyRole(ROLES.BRANCH, ROLES.ADMIN),
   verifyBranchOwnership,
   validateUpdateBranchService,
   updateBranchService,
@@ -105,7 +113,7 @@ branchRouter.patch(
 branchRouter.delete(
   "/:branchId/services/:serviceId",
   verifyToken,
-  verifyRole(ROLES.BRANCH),
+  verifyRole(ROLES.BRANCH, ROLES.ADMIN),
   verifyBranchOwnership,
   removeBranchService,
 );

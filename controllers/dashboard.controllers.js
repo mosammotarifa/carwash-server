@@ -9,6 +9,7 @@ const {
   getPaymentCollection,
   PAYMENT_STATUSES,
 } = require("../models/payment.models");
+const { syncPendingStripePayments } = require("./payment.controllers");
 const { ROLES } = require("../utils/constants");
 
 const getTodayIsoDate = () => new Date().toISOString().slice(0, 10);
@@ -44,6 +45,8 @@ const getAdminDashboard = async (req, res, next) => {
     const paymentCollection = getPaymentCollection(db);
 
     const today = getTodayIsoDate();
+
+    await syncPendingStripePayments({ app: req.app, db });
 
     const [
       totalCustomers,
@@ -161,6 +164,8 @@ const getBranchDashboard = async (req, res, next) => {
 
     const today = getTodayIsoDate();
 
+    await syncPendingStripePayments({ app: req.app, db, filter: { branchId } });
+
     const [branchBookings, paidPayments, recentBranchBookings] =
       await Promise.all([
         bookingCollection.find({ branchId }).toArray(),
@@ -224,6 +229,8 @@ const getCustomerDashboard = async (req, res, next) => {
 
     const userId = req.user.userId;
     const today = getTodayIsoDate();
+
+    await syncPendingStripePayments({ app: req.app, db, filter: { userId } });
 
     const [bookings, paymentHistory] = await Promise.all([
       bookingCollection.find({ userId }).sort({ createdAt: -1 }).toArray(),

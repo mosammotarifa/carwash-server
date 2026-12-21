@@ -181,7 +181,7 @@ const validateNearbyQuery = [
 
 const validateUpsertBranchService = [
   body("serviceId")
-    .optional()
+    .optional({ values: "falsy" })
     .trim()
     .isMongoId()
     .withMessage("Please provide a valid serviceId"),
@@ -191,18 +191,18 @@ const validateUpsertBranchService = [
     .notEmpty()
     .withMessage("Service name is required when serviceId is not provided"),
   body("slug")
-    .optional()
+    .optional({ values: "falsy" })
     .trim()
     .matches(/^[a-z0-9]+(?:-[a-z0-9]+)*$/)
     .withMessage("Slug must contain lowercase letters, numbers, and hyphens"),
-  body("description").optional().trim(),
-  body("category").optional().trim(),
+  body("description").optional({ values: "falsy" }).trim(),
+  body("category").optional({ values: "falsy" }).trim(),
   body("categoryId")
-    .optional()
+    .optional({ values: "falsy" })
     .trim()
     .isMongoId()
     .withMessage("Please provide a valid categoryId"),
-  body("image").optional().trim(),
+  body("image").optional({ values: "falsy" }).trim(),
   body("price")
     .if((value, { req }) => !req.body.serviceId)
     .exists({ values: "null" })
@@ -210,16 +210,16 @@ const validateUpsertBranchService = [
     .isFloat({ min: 0.01 })
     .withMessage("price must be greater than 0"),
   body("price")
-    .optional()
+    .optional({ values: "falsy" })
     .isFloat({ min: 0.01 })
     .withMessage("price must be greater than 0"),
   body("duration")
-    .optional()
+    .optional({ values: "falsy" })
     .isInt({ min: 1 })
     .withMessage("duration must be at least 1 minute"),
   body("isAvailable")
     .optional()
-    .isBoolean({ strict: true })
+    .isBoolean()
     .withMessage("isAvailable must be a boolean"),
   handleValidationErrors("Branch service validation failed"),
 ];
@@ -232,30 +232,34 @@ const validateUpdateBranchService = [
     .notEmpty()
     .withMessage("Service name cannot be empty"),
   body("slug")
-    .optional()
+    .optional({ values: "falsy" })
     .trim()
     .matches(/^[a-z0-9]+(?:-[a-z0-9]+)*$/)
     .withMessage("Slug must contain lowercase letters, numbers, and hyphens"),
-  body("description").optional().trim(),
-  body("category").optional().trim(),
+  body("description").optional({ values: "falsy" }).trim(),
+  body("category").optional({ values: "falsy" }).trim(),
   body("categoryId")
-    .optional()
+    .optional({ values: "falsy" })
     .trim()
     .isMongoId()
     .withMessage("Please provide a valid categoryId"),
-  body("image").optional().trim(),
+  body("image").optional({ values: "falsy" }).trim(),
   body("price")
-    .optional()
+    .optional({ values: "falsy" })
     .isFloat({ min: 0.01 })
     .withMessage("price must be greater than 0"),
   body("duration")
-    .optional()
+    .optional({ values: "falsy" })
     .isInt({ min: 1 })
     .withMessage("duration must be at least 1 minute"),
   body("isAvailable")
     .optional()
-    .isBoolean({ strict: true })
+    .isBoolean()
     .withMessage("isAvailable must be a boolean"),
+  body("isActive")
+    .optional()
+    .isBoolean()
+    .withMessage("isActive must be a boolean"),
   handleValidationErrors("Branch service update validation failed"),
 ];
 

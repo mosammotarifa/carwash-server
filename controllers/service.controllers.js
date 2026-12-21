@@ -13,7 +13,9 @@ const slugify = (text) =>
     .replace(/^-+|-+$/g, "");
 
 const isServiceOwner = (user, service) => {
-  if (!user || user.role !== ROLES.BRANCH) return false;
+  if (!user) return false;
+  if (user.role === ROLES.ADMIN) return true;
+  if (user.role !== ROLES.BRANCH) return false;
   if (service.userId && service.userId === user.userId) return true;
   if (user.branchId && service.branchId && service.branchId === user.branchId) {
     return true;
@@ -288,7 +290,21 @@ const updateService = async (req, res, next) => {
       });
     }
 
-    const existing = await ServiceCollection.findOne({ _id: new ObjectId(id) });
+    let existing = await ServiceCollection.findOne({ _id: new ObjectId(id) });
+    let linkedBranchService = null;
+
+    // Fallback: if the caller passed a branchServices._id instead of services._id
+    if (!existing) {
+      linkedBranchService = await BranchServiceCollection.findOne({
+        _id: new ObjectId(id),
+      });
+      if (linkedBranchService && ObjectId.isValid(linkedBranchService.serviceId)) {
+        existing = await ServiceCollection.findOne({
+          _id: new ObjectId(linkedBranchService.serviceId),
+        });
+      }
+    }
+
     if (!existing) {
       return res.status(404).send({
         success: false,
@@ -296,7 +312,93 @@ const updateService = async (req, res, next) => {
       });
     }
 
-    if (!isServiceOwner(req.user, existing)) {
+    const targetServiceId = existing._id.toString();
+    const ownsLinkedBranchService =
+      linkedBranchService &&
+      req.user.role === ROLES.BRANCH &&
+      req.user.branchId === linkedBranchService.branchId;
+
+    // If a branch is editing a linked global service (via branchServices or its own branch), update its branchServices entry
+    if (
+      !isServiceOwner(req.user, existing) &&
+      req.user.role === ROLES.BRANCH &&
+      req.user.branchId
+    ) {
+      const branchMapping =
+        linkedBranchService ||
+        (await BranchServiceCollection.findOne({
+          branchId: req.user.branchId,
+          serviceId: targetServiceId,
+        }));
+
+      if (branchMapping && branchMapping.branchId === req.user.branchId) {
+        let resolvedCategory;
+        let resolvedCategoryId;
+        if (req.body.categoryId) {
+          const categoryDoc = await getCategoryCollection(db).findOne({
+            _id: new ObjectId(req.body.categoryId),
+          });
+          if (!categoryDoc) {
+            return res.status(404).send({
+              success: false,
+              message: "Category not found",
+            });
+          }
+          resolvedCategory = categoryDoc.name;
+          resolvedCategoryId = req.body.categoryId.trim();
+        } else if (typeof req.body.category === "string" && req.body.category.trim() !== "") {
+          resolvedCategory = req.body.category.trim();
+        }
+
+        const branchUpdate = {
+          ...(typeof req.body.name === "string" &&
+            req.body.name.trim() !== "" && { name: req.body.name.trim() }),
+          ...(typeof req.body.slug === "string" &&
+            req.body.slug.trim() !== "" && {
+              slug: req.body.slug.trim().toLowerCase(),
+            }),
+          ...(typeof req.body.description === "string" && {
+            description: req.body.description.trim(),
+          }),
+          ...(typeof req.body.image === "string" && {
+            image: req.body.image.trim(),
+          }),
+          ...(resolvedCategory !== undefined && { category: resolvedCategory }),
+          ...(resolvedCategoryId !== undefined && {
+            categoryId: resolvedCategoryId,
+          }),
+          ...(req.body.price !== undefined &&
+            req.body.price !== "" &&
+            req.body.price !== null && { price: Number(req.body.price) }),
+          ...(req.body.duration !== undefined &&
+            req.body.duration !== "" &&
+            req.body.duration !== null && {
+              duration: Number(req.body.duration),
+            }),
+          ...(req.body.isAvailable !== undefined && {
+            isAvailable:
+              req.body.isAvailable === true || req.body.isAvailable === "true",
+          }),
+          ...(req.body.isActive !== undefined && {
+            isAvailable:
+              req.body.isActive === true || req.body.isActive === "true",
+          }),
+          updatedAt: new Date(),
+        };
+        const updatedBs = await BranchServiceCollection.findOneAndUpdate(
+          { _id: branchMapping._id },
+          { $set: branchUpdate },
+          { returnDocument: "after" },
+        );
+        return res.status(200).send({
+          success: true,
+          message: "Branch service updated successfully",
+          data: updatedBs,
+        });
+      }
+    }
+
+    if (!isServiceOwner(req.user, existing) && !ownsLinkedBranchService) {
       return res.status(403).send({
         success: false,
         message: "Access forbidden. You can only manage your own services.",
@@ -304,21 +406,33 @@ const updateService = async (req, res, next) => {
     }
 
     const updateData = {};
-    if (req.body.name !== undefined) updateData.name = req.body.name.trim();
-    if (req.body.slug !== undefined) {
+    if (typeof req.body.name === "string" && req.body.name.trim() !== "") {
+      updateData.name = req.body.name.trim();
+    }
+    if (typeof req.body.slug === "string" && req.body.slug.trim() !== "") {
       updateData.slug = req.body.slug.trim().toLowerCase();
     }
-    if (req.body.description !== undefined) {
+    if (typeof req.body.description === "string") {
       updateData.description = req.body.description.trim();
     }
-    if (req.body.price !== undefined) updateData.price = Number(req.body.price);
-    if (req.body.duration !== undefined) {
+    if (
+      req.body.price !== undefined &&
+      req.body.price !== "" &&
+      req.body.price !== null
+    ) {
+      updateData.price = Number(req.body.price);
+    }
+    if (
+      req.body.duration !== undefined &&
+      req.body.duration !== "" &&
+      req.body.duration !== null
+    ) {
       updateData.duration = Number(req.body.duration);
     }
-    if (req.body.category !== undefined) {
+    if (typeof req.body.category === "string" && req.body.category.trim() !== "") {
       updateData.category = req.body.category.trim();
     }
-    if (req.body.categoryId !== undefined) {
+    if (req.body.categoryId) {
       const categoryDoc = await getCategoryCollection(db).findOne({
         _id: new ObjectId(req.body.categoryId),
       });
@@ -331,12 +445,20 @@ const updateService = async (req, res, next) => {
       updateData.category = categoryDoc.name;
       updateData.categoryId = req.body.categoryId.trim();
     }
-    if (req.body.image !== undefined) updateData.image = req.body.image.trim();
-    if (req.body.isActive !== undefined) updateData.isActive = req.body.isActive;
+    if (typeof req.body.image === "string") {
+      updateData.image = req.body.image.trim();
+    }
+    if (req.body.isActive !== undefined) {
+      updateData.isActive =
+        req.body.isActive === true || req.body.isActive === "true";
+    } else if (req.body.isAvailable !== undefined) {
+      updateData.isActive =
+        req.body.isAvailable === true || req.body.isAvailable === "true";
+    }
     updateData.updatedAt = new Date();
 
     const service = await ServiceCollection.findOneAndUpdate(
-      { _id: new ObjectId(id) },
+      { _id: existing._id },
       { $set: updateData },
       { returnDocument: "after" },
     );
@@ -353,7 +475,7 @@ const updateService = async (req, res, next) => {
         updatedAt: updateData.updatedAt,
       };
       await BranchServiceCollection.updateOne(
-        { branchId: existing.branchId, serviceId: id },
+        { branchId: existing.branchId, serviceId: targetServiceId },
         { $set: branchSync },
       );
     }
@@ -381,12 +503,52 @@ const updateServiceStatus = async (req, res, next) => {
       });
     }
 
-    const existing = await ServiceCollection.findOne({ _id: new ObjectId(id) });
+    let existing = await ServiceCollection.findOne({ _id: new ObjectId(id) });
+    let linkedBranchService = null;
+    if (!existing) {
+      linkedBranchService = await BranchServiceCollection.findOne({
+        _id: new ObjectId(id),
+      });
+      if (linkedBranchService && ObjectId.isValid(linkedBranchService.serviceId)) {
+        existing = await ServiceCollection.findOne({
+          _id: new ObjectId(linkedBranchService.serviceId),
+        });
+      }
+    }
+
     if (!existing) {
       return res.status(404).send({
         success: false,
         message: "Service not found",
       });
+    }
+
+    const nextActive = req.body.isActive === true || req.body.isActive === "true";
+    const now = new Date();
+
+    if (
+      !isServiceOwner(req.user, existing) &&
+      req.user.role === ROLES.BRANCH &&
+      req.user.branchId
+    ) {
+      const branchMapping =
+        linkedBranchService ||
+        (await BranchServiceCollection.findOne({
+          branchId: req.user.branchId,
+          serviceId: existing._id.toString(),
+        }));
+      if (branchMapping && branchMapping.branchId === req.user.branchId) {
+        const updatedBs = await BranchServiceCollection.findOneAndUpdate(
+          { _id: branchMapping._id },
+          { $set: { isAvailable: nextActive, updatedAt: now } },
+          { returnDocument: "after" },
+        );
+        return res.status(200).send({
+          success: true,
+          message: `Service ${nextActive ? "activated" : "deactivated"} successfully`,
+          data: updatedBs,
+        });
+      }
     }
 
     if (!isServiceOwner(req.user, existing)) {
@@ -396,23 +558,22 @@ const updateServiceStatus = async (req, res, next) => {
       });
     }
 
-    const now = new Date();
     const updated = await ServiceCollection.findOneAndUpdate(
-      { _id: new ObjectId(id) },
-      { $set: { isActive: req.body.isActive, updatedAt: now } },
+      { _id: existing._id },
+      { $set: { isActive: nextActive, updatedAt: now } },
       { returnDocument: "after" },
     );
 
     if (existing.branchId) {
       await BranchServiceCollection.updateOne(
-        { branchId: existing.branchId, serviceId: id },
-        { $set: { isAvailable: req.body.isActive, updatedAt: now } },
+        { branchId: existing.branchId, serviceId: existing._id.toString() },
+        { $set: { isAvailable: nextActive, updatedAt: now } },
       );
     }
 
     res.status(200).send({
       success: true,
-      message: `Service ${req.body.isActive ? "activated" : "deactivated"} successfully`,
+      message: `Service ${nextActive ? "activated" : "deactivated"} successfully`,
       data: updated,
     });
   } catch (error) {
@@ -433,12 +594,47 @@ const deleteService = async (req, res, next) => {
       });
     }
 
-    const existing = await serviceCollection.findOne({ _id: new ObjectId(id) });
+    let existing = await serviceCollection.findOne({ _id: new ObjectId(id) });
+    let linkedBranchService = null;
+    if (!existing) {
+      linkedBranchService = await branchServiceCollection.findOne({
+        _id: new ObjectId(id),
+      });
+      if (linkedBranchService && ObjectId.isValid(linkedBranchService.serviceId)) {
+        existing = await serviceCollection.findOne({
+          _id: new ObjectId(linkedBranchService.serviceId),
+        });
+      }
+    }
+
     if (!existing) {
       return res.status(404).send({
         success: false,
         message: "service not found",
       });
+    }
+
+    if (
+      !isServiceOwner(req.user, existing) &&
+      req.user.role === ROLES.BRANCH &&
+      req.user.branchId
+    ) {
+      const branchMapping =
+        linkedBranchService ||
+        (await branchServiceCollection.findOne({
+          branchId: req.user.branchId,
+          serviceId: existing._id.toString(),
+        }));
+      if (branchMapping && branchMapping.branchId === req.user.branchId) {
+        const result = await branchServiceCollection.deleteOne({
+          _id: branchMapping._id,
+        });
+        return res.status(200).send({
+          success: true,
+          message: "Branch service removed successfully",
+          data: result,
+        });
+      }
     }
 
     if (!isServiceOwner(req.user, existing)) {
@@ -448,8 +644,10 @@ const deleteService = async (req, res, next) => {
       });
     }
 
-    const result = await serviceCollection.deleteOne({ _id: new ObjectId(id) });
-    await branchServiceCollection.deleteMany({ serviceId: id });
+    const result = await serviceCollection.deleteOne({ _id: existing._id });
+    await branchServiceCollection.deleteMany({
+      serviceId: existing._id.toString(),
+    });
 
     res.status(200).send({
       success: true,

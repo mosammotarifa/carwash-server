@@ -106,7 +106,7 @@ const createCheckoutSession = async (req, res, next) => {
 
     const session = await stripe.checkout.sessions.create({
       mode: "payment",
-      payment_method_types: ["card"],
+      allowed_payment_method_types: ["card"],
       customer_email: req.user.email,
       line_items: [
         {
@@ -166,11 +166,173 @@ const createCheckoutSession = async (req, res, next) => {
   }
 };
 
+const applyPaidPaymentEffects = async ({
+  app,
+  db,
+  payment,
+  transactionId = null,
+  stripeEventId = null,
+  changedBy = "stripe_webhook",
+  role = "system",
+  note = "Payment verified via Stripe webhook",
+}) => {
+  const paymentCollection = getPaymentCollection(db);
+  const bookingCollection = getBookingCollection(db);
+  const now = new Date();
+
+  const updatedPayment = await paymentCollection.findOneAndUpdate(
+    { _id: payment._id },
+    {
+      $set: {
+        status: PAYMENT_STATUSES.PAID,
+        transactionId: transactionId || payment.transactionId || null,
+        ...(stripeEventId && { stripeEventId }),
+        paidAt: payment.paidAt || now,
+        updatedAt: now,
+      },
+    },
+    { returnDocument: "after" },
+  );
+
+  let updatedBooking = null;
+  if (ObjectId.isValid(payment.bookingId)) {
+    const booking = await bookingCollection.findOne({
+      _id: new ObjectId(payment.bookingId),
+    });
+    if (booking) {
+      const currentBookingStatus = booking.bookingStatus || booking.status;
+      const shouldConfirm =
+        currentBookingStatus === BOOKING_STATUSES.PENDING_PAYMENT ||
+        currentBookingStatus === "pending";
+
+      const nextHistory = shouldConfirm
+        ? [
+            ...(booking.statusHistory || []),
+            {
+              status: BOOKING_STATUSES.CONFIRMED,
+              changedBy,
+              role,
+              note,
+              changedAt: now,
+            },
+          ]
+        : booking.statusHistory || [];
+
+      updatedBooking = await bookingCollection.findOneAndUpdate(
+        { _id: booking._id },
+        {
+          $set: {
+            paymentStatus: PAYMENT_STATUSES.PAID,
+            ...(shouldConfirm && {
+              bookingStatus: BOOKING_STATUSES.CONFIRMED,
+              status: BOOKING_STATUSES.CONFIRMED,
+            }),
+            statusHistory: nextHistory,
+            updatedAt: now,
+          },
+        },
+        { returnDocument: "after" },
+      );
+
+      await dispatchNotification({
+        app,
+        db,
+        userId: payment.userId,
+        type: NOTIFICATION_TYPES.PAYMENT_SUCCESS,
+        context: {
+          bookingId: payment.bookingId,
+          paymentId: payment._id.toString(),
+          amount: payment.amount,
+          serviceName: booking.serviceName,
+          branchName: booking.branchName,
+          bookingDate: booking.bookingDate,
+          bookingTime: booking.bookingTime,
+        },
+      });
+
+      if (shouldConfirm) {
+        await dispatchNotification({
+          app,
+          db,
+          userId: payment.userId,
+          type: NOTIFICATION_TYPES.BOOKING_CONFIRMATION,
+          context: {
+            bookingId: payment.bookingId,
+            serviceName: booking.serviceName,
+            branchName: booking.branchName,
+            bookingDate: booking.bookingDate,
+            bookingTime: booking.bookingTime,
+          },
+        });
+      }
+    }
+  }
+
+  return { payment: updatedPayment, booking: updatedBooking };
+};
+
+const applyFailedPaymentEffects = async ({
+  app,
+  db,
+  payment,
+  failureReason = "Payment failed",
+  stripeEventId = null,
+}) => {
+  const paymentCollection = getPaymentCollection(db);
+  const bookingCollection = getBookingCollection(db);
+  const now = new Date();
+
+  const updatedPayment = await paymentCollection.findOneAndUpdate(
+    { _id: payment._id },
+    {
+      $set: {
+        status: PAYMENT_STATUSES.FAILED,
+        failureReason,
+        ...(stripeEventId && { stripeEventId }),
+        updatedAt: now,
+      },
+    },
+    { returnDocument: "after" },
+  );
+
+  let updatedBooking = null;
+  if (ObjectId.isValid(payment.bookingId)) {
+    const booking = await bookingCollection.findOne({
+      _id: new ObjectId(payment.bookingId),
+    });
+    if (booking && booking.paymentStatus !== PAYMENT_STATUSES.PAID) {
+      updatedBooking = await bookingCollection.findOneAndUpdate(
+        { _id: booking._id },
+        {
+          $set: {
+            paymentStatus: PAYMENT_STATUSES.FAILED,
+            updatedAt: now,
+          },
+        },
+        { returnDocument: "after" },
+      );
+    }
+
+    await dispatchNotification({
+      app,
+      db,
+      userId: payment.userId,
+      type: NOTIFICATION_TYPES.PAYMENT_FAILURE,
+      context: {
+        bookingId: payment.bookingId,
+        paymentId: payment._id.toString(),
+        serviceName: booking?.serviceName,
+      },
+    });
+  }
+
+  return { payment: updatedPayment, booking: updatedBooking };
+};
+
 const handleStripeWebhook = async (req, res, next) => {
   try {
     const db = req.app.locals.db;
     const paymentCollection = getPaymentCollection(db);
-    const bookingCollection = getBookingCollection(db);
     const stripe = getStripeClient(req);
 
     const signature = req.headers["stripe-signature"];
@@ -241,90 +403,13 @@ const handleStripeWebhook = async (req, res, next) => {
         return res.status(200).send({ received: true, duplicateBookingPayment: true });
       }
 
-      await paymentCollection.updateOne(
-        { _id: payment._id },
-        {
-          $set: {
-            status: PAYMENT_STATUSES.PAID,
-            transactionId: obj.payment_intent || payment.transactionId || null,
-            stripeEventId: event.id,
-            paidAt: now,
-            updatedAt: now,
-          },
-        },
-      );
-
-      if (ObjectId.isValid(payment.bookingId)) {
-        const booking = await bookingCollection.findOne({
-          _id: new ObjectId(payment.bookingId),
-        });
-        if (booking) {
-          const currentBookingStatus = booking.bookingStatus || booking.status;
-          const shouldConfirm =
-            currentBookingStatus === BOOKING_STATUSES.PENDING_PAYMENT ||
-            currentBookingStatus === "pending";
-
-          const nextHistory = shouldConfirm
-            ? [
-                ...(booking.statusHistory || []),
-                {
-                  status: BOOKING_STATUSES.CONFIRMED,
-                  changedBy: "stripe_webhook",
-                  role: "system",
-                  note: "Payment verified via Stripe webhook",
-                  changedAt: now,
-                },
-              ]
-            : booking.statusHistory || [];
-
-          await bookingCollection.updateOne(
-            { _id: booking._id },
-            {
-              $set: {
-                paymentStatus: PAYMENT_STATUSES.PAID,
-                ...(shouldConfirm && {
-                  bookingStatus: BOOKING_STATUSES.CONFIRMED,
-                  status: BOOKING_STATUSES.CONFIRMED,
-                }),
-                statusHistory: nextHistory,
-                updatedAt: now,
-              },
-            },
-          );
-
-          await dispatchNotification({
-            app: req.app,
-            db,
-            userId: payment.userId,
-            type: NOTIFICATION_TYPES.PAYMENT_SUCCESS,
-            context: {
-              bookingId: payment.bookingId,
-              paymentId: payment._id.toString(),
-              amount: payment.amount,
-              serviceName: booking.serviceName,
-              branchName: booking.branchName,
-              bookingDate: booking.bookingDate,
-              bookingTime: booking.bookingTime,
-            },
-          });
-
-          if (shouldConfirm) {
-            await dispatchNotification({
-              app: req.app,
-              db,
-              userId: payment.userId,
-              type: NOTIFICATION_TYPES.BOOKING_CONFIRMATION,
-              context: {
-                bookingId: payment.bookingId,
-                serviceName: booking.serviceName,
-                branchName: booking.branchName,
-                bookingDate: booking.bookingDate,
-                bookingTime: booking.bookingTime,
-              },
-            });
-          }
-        }
-      }
+      await applyPaidPaymentEffects({
+        app: req.app,
+        db,
+        payment,
+        transactionId: obj.payment_intent || null,
+        stripeEventId: event.id,
+      });
     } else if (
       event.type === "checkout.session.expired" ||
       event.type === "checkout.session.async_payment_failed" ||
@@ -342,50 +427,401 @@ const handleStripeWebhook = async (req, res, next) => {
             ? "Checkout session expired"
             : "Payment failed");
 
-        await paymentCollection.updateOne(
-          { _id: payment._id },
-          {
-            $set: {
-              status: PAYMENT_STATUSES.FAILED,
-              failureReason,
-              stripeEventId: event.id,
-              updatedAt: now,
-            },
-          },
-        );
-
-        if (ObjectId.isValid(payment.bookingId)) {
-          const booking = await bookingCollection.findOne({
-            _id: new ObjectId(payment.bookingId),
-          });
-          if (booking && booking.paymentStatus !== PAYMENT_STATUSES.PAID) {
-            await bookingCollection.updateOne(
-              { _id: booking._id },
-              {
-                $set: {
-                  paymentStatus: PAYMENT_STATUSES.FAILED,
-                  updatedAt: now,
-                },
-              },
-            );
-          }
-
-          await dispatchNotification({
-            app: req.app,
-            db,
-            userId: payment.userId,
-            type: NOTIFICATION_TYPES.PAYMENT_FAILURE,
-            context: {
-              bookingId: payment.bookingId,
-              paymentId: payment._id.toString(),
-              serviceName: booking?.serviceName,
-            },
-          });
-        }
+        await applyFailedPaymentEffects({
+          app: req.app,
+          db,
+          payment,
+          failureReason,
+          stripeEventId: event.id,
+        });
       }
     }
 
     return res.status(200).send({ received: true });
+  } catch (error) {
+    next(error);
+  }
+};
+
+const verifyCheckoutSession = async (req, res, next) => {
+  try {
+    const db = req.app.locals.db;
+    const paymentCollection = getPaymentCollection(db);
+    const bookingCollection = getBookingCollection(db);
+    const stripe = getStripeClient(req);
+
+    const sessionId = (req.body.sessionId || req.body.checkoutSessionId).trim();
+    const payment = await paymentCollection.findOne({
+      checkoutSessionId: sessionId,
+    });
+
+    if (!payment) {
+      return res.status(404).send({
+        success: false,
+        message: "Payment session not found",
+      });
+    }
+
+    if (
+      req.user.role === ROLES.CUSTOMER &&
+      payment.userId !== req.user.userId
+    ) {
+      return res.status(403).send({
+        success: false,
+        message: "Access forbidden. You can only verify your own payment.",
+      });
+    }
+
+    if (payment.status === PAYMENT_STATUSES.PAID) {
+      const booking = ObjectId.isValid(payment.bookingId)
+        ? await bookingCollection.findOne({ _id: new ObjectId(payment.bookingId) })
+        : null;
+      return res.status(200).send({
+        success: true,
+        message: "Payment already verified",
+        data: { payment, booking },
+      });
+    }
+
+    const session = await stripe.checkout.sessions.retrieve(sessionId);
+
+    if (session.payment_status === "paid") {
+      const otherPaid = await paymentCollection.findOne({
+        bookingId: payment.bookingId,
+        status: PAYMENT_STATUSES.PAID,
+      });
+      if (otherPaid) {
+        return res.status(409).send({
+          success: false,
+          message: "Booking has already been paid",
+        });
+      }
+
+      const result = await applyPaidPaymentEffects({
+        app: req.app,
+        db,
+        payment,
+        transactionId: session.payment_intent || null,
+        changedBy: req.user.userId,
+        role: req.user.role,
+        note: "Payment verified via Stripe Checkout session",
+      });
+
+      return res.status(200).send({
+        success: true,
+        message: "Payment verified successfully",
+        data: result,
+      });
+    }
+
+    if (session.status === "expired") {
+      const result = await applyFailedPaymentEffects({
+        app: req.app,
+        db,
+        payment,
+        failureReason: "Checkout session expired",
+      });
+
+      return res.status(200).send({
+        success: true,
+        message: "Checkout session expired",
+        data: result,
+      });
+    }
+
+    return res.status(200).send({
+      success: true,
+      message: "Payment is still pending",
+      data: { payment, stripePaymentStatus: session.payment_status },
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+const updatePaymentStatus = async (req, res, next) => {
+  try {
+    const db = req.app.locals.db;
+    const paymentCollection = getPaymentCollection(db);
+    const bookingCollection = getBookingCollection(db);
+    const { id } = req.params;
+    const nextStatus = req.body.status ?? req.body.paymentStatus;
+    const note = req.body.note ? req.body.note.trim() : "";
+
+    if (!ObjectId.isValid(id)) {
+      return res.status(400).send({
+        success: false,
+        message: "Invalid payment ID",
+      });
+    }
+
+    const payment = await paymentCollection.findOne({ _id: new ObjectId(id) });
+    if (!payment) {
+      return res.status(404).send({
+        success: false,
+        message: "Payment not found",
+      });
+    }
+
+    if (nextStatus === PAYMENT_STATUSES.PAID) {
+      const otherPaid = await paymentCollection.findOne({
+        bookingId: payment.bookingId,
+        status: PAYMENT_STATUSES.PAID,
+        _id: { $ne: payment._id },
+      });
+      if (otherPaid) {
+        return res.status(409).send({
+          success: false,
+          message: "Booking already has another paid payment record",
+        });
+      }
+
+      const result = await applyPaidPaymentEffects({
+        app: req.app,
+        db,
+        payment,
+        changedBy: req.user.userId,
+        role: req.user.role,
+        note: note || "Payment marked paid by admin",
+      });
+
+      return res.status(200).send({
+        success: true,
+        message: "Payment status updated to paid",
+        data: result,
+      });
+    }
+
+    if (nextStatus === PAYMENT_STATUSES.FAILED) {
+      const result = await applyFailedPaymentEffects({
+        app: req.app,
+        db,
+        payment,
+        failureReason: note || "Marked failed by admin",
+      });
+
+      return res.status(200).send({
+        success: true,
+        message: "Payment status updated to failed",
+        data: result,
+      });
+    }
+
+    const now = new Date();
+    const updatedPayment = await paymentCollection.findOneAndUpdate(
+      { _id: payment._id },
+      { $set: { status: nextStatus, updatedAt: now } },
+      { returnDocument: "after" },
+    );
+
+    let updatedBooking = null;
+    if (ObjectId.isValid(payment.bookingId)) {
+      updatedBooking = await bookingCollection.findOneAndUpdate(
+        { _id: new ObjectId(payment.bookingId) },
+        { $set: { paymentStatus: nextStatus, updatedAt: now } },
+        { returnDocument: "after" },
+      );
+    }
+
+    return res.status(200).send({
+      success: true,
+      message: `Payment status updated to ${nextStatus}`,
+      data: { payment: updatedPayment, booking: updatedBooking },
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+const syncPendingStripePayments = async ({ app, db, filter = {} }) => {
+  if (!app?.locals?.stripe && !(process.env.STRIPE_SECRET_KEY || "").trim()) {
+    return;
+  }
+
+  let stripe;
+  try {
+    stripe = getStripeClient({ app });
+  } catch {
+    return;
+  }
+
+  if (typeof stripe?.checkout?.sessions?.retrieve !== "function") {
+    return;
+  }
+
+  const paymentCollection = getPaymentCollection(db);
+  const pendingFilter = {
+    ...filter,
+    status: PAYMENT_STATUSES.PENDING,
+  };
+
+  const pendingPayments = await paymentCollection
+    .find(pendingFilter)
+    .sort({ createdAt: -1 })
+    .limit(10)
+    .toArray();
+
+  for (const payment of pendingPayments) {
+    if (!payment.checkoutSessionId) continue;
+
+    try {
+      const session = await stripe.checkout.sessions.retrieve(
+        payment.checkoutSessionId,
+      );
+      if (session.payment_status === "paid") {
+        const otherPaid = await paymentCollection.findOne({
+          bookingId: payment.bookingId,
+          status: PAYMENT_STATUSES.PAID,
+        });
+        if (otherPaid) {
+          await paymentCollection.updateOne(
+            { _id: payment._id },
+            {
+              $set: {
+                status: PAYMENT_STATUSES.FAILED,
+                failureReason: "Duplicate payment attempt for already-paid booking",
+                updatedAt: new Date(),
+              },
+            },
+          );
+          continue;
+        }
+
+        await applyPaidPaymentEffects({
+          app,
+          db,
+          payment,
+          transactionId: session.payment_intent || null,
+          changedBy: "stripe_sync",
+          role: "system",
+          note: "Payment verified via Stripe Checkout session sync",
+        });
+      } else if (session.status === "expired") {
+        await applyFailedPaymentEffects({
+          app,
+          db,
+          payment,
+          failureReason: "Checkout session expired",
+        });
+      }
+    } catch {
+      // Never fail read endpoints if a Stripe session lookup errors
+    }
+  }
+};
+
+const syncBookingPaymentRecord = async ({
+  app,
+  db,
+  booking,
+  nextStatus,
+  user,
+  note = "",
+}) => {
+  const bookingCollection = getBookingCollection(db);
+  const paymentCollection = getPaymentCollection(db);
+  const bookingId = booking._id.toString();
+  const now = new Date();
+
+  let payment = await paymentCollection.findOne({ bookingId });
+
+  if (!payment && nextStatus === PAYMENT_STATUSES.PAID) {
+    const insertDoc = {
+      bookingId,
+      userId: booking.userId,
+      branchId: booking.branchId || null,
+      amount: Number(booking.price) || 0,
+      currency: (process.env.STRIPE_CURRENCY || "usd").toLowerCase(),
+      paymentMethod: "manual",
+      transactionId: null,
+      checkoutSessionId: null,
+      status: PAYMENT_STATUSES.PENDING,
+      paidAt: null,
+      createdAt: now,
+      updatedAt: now,
+    };
+    const inserted = await paymentCollection.insertOne(insertDoc);
+    payment = { _id: inserted.insertedId, ...insertDoc };
+  }
+
+  if (payment) {
+    if (nextStatus === PAYMENT_STATUSES.PAID) {
+      const result = await applyPaidPaymentEffects({
+        app,
+        db,
+        payment,
+        changedBy: user.userId,
+        role: user.role,
+        note: note || `Payment marked paid by ${user.role}`,
+      });
+      return result.booking;
+    }
+
+    if (nextStatus === PAYMENT_STATUSES.FAILED) {
+      const result = await applyFailedPaymentEffects({
+        app,
+        db,
+        payment,
+        failureReason: note || `Marked failed by ${user.role}`,
+      });
+      return result.booking;
+    }
+
+    await paymentCollection.updateOne(
+      { _id: payment._id },
+      { $set: { status: nextStatus, updatedAt: now } },
+    );
+  }
+
+  return bookingCollection.findOneAndUpdate(
+    { _id: booking._id },
+    { $set: { paymentStatus: nextStatus, updatedAt: now } },
+    { returnDocument: "after" },
+  );
+};
+
+const updateBookingPaymentStatus = async (req, res, next) => {
+  try {
+    const db = req.app.locals.db;
+    const bookingCollection = getBookingCollection(db);
+    const { id } = req.params;
+    const nextStatus = req.body.status ?? req.body.paymentStatus;
+    const note = req.body.note ? req.body.note.trim() : "";
+
+    if (!ObjectId.isValid(id)) {
+      return res.status(400).send({
+        success: false,
+        message: "Invalid booking ID",
+      });
+    }
+
+    const scopeFilter =
+      req.user.role === ROLES.ADMIN
+        ? { _id: new ObjectId(id) }
+        : { _id: new ObjectId(id), branchId: req.user.branchId || "__unassigned__" };
+
+    const booking = await bookingCollection.findOne(scopeFilter);
+    if (!booking) {
+      return res.status(404).send({
+        success: false,
+        message: "Booking not found",
+      });
+    }
+
+    const updatedBooking = await syncBookingPaymentRecord({
+      app: req.app,
+      db,
+      booking,
+      nextStatus,
+      user: req.user,
+      note,
+    });
+
+    return res.status(200).send({
+      success: true,
+      message: `Booking payment status updated to ${nextStatus}`,
+      data: updatedBooking,
+    });
   } catch (error) {
     next(error);
   }
@@ -425,6 +861,16 @@ const getPayments = async (req, res, next) => {
         : {}),
     });
 
+    await syncPendingStripePayments({
+      app: req.app,
+      db,
+      filter: buildPaymentScopeFilter(req.user, {
+        ...(branchIdFilter && { branchId: branchIdFilter }),
+        ...(userIdFilter && { userId: userIdFilter }),
+        ...(bookingId && { bookingId }),
+      }),
+    });
+
     const totalPayments = await paymentCollection.countDocuments(filter);
     const totalPages = Math.ceil(totalPayments / limit);
     const payments = await paymentCollection
@@ -461,6 +907,7 @@ const getPaymentById = async (req, res, next) => {
     }
 
     const filter = buildPaymentScopeFilter(req.user, { _id: new ObjectId(id) });
+    await syncPendingStripePayments({ app: req.app, db, filter });
     const payment = await paymentCollection.findOne(filter);
 
     if (!payment) {
@@ -613,6 +1060,8 @@ const getPaymentStats = async (req, res, next) => {
       ...(branchIdFilter && { branchId: branchIdFilter }),
     });
 
+    await syncPendingStripePayments({ app: req.app, db, filter });
+
     const payments = await paymentCollection.find(filter).toArray();
 
     let paidPayments = 0;
@@ -663,6 +1112,11 @@ const getPaymentStats = async (req, res, next) => {
 module.exports = {
   createCheckoutSession,
   handleStripeWebhook,
+  verifyCheckoutSession,
+  updatePaymentStatus,
+  updateBookingPaymentStatus,
+  syncPendingStripePayments,
+  syncBookingPaymentRecord,
   getPayments,
   getPaymentById,
   refundPayment,

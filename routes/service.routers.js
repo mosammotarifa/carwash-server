@@ -35,21 +35,28 @@ serviceRouter.post(
 serviceRouter.patch(
   "/:id",
   verifyToken,
-  verifyRole(ROLES.BRANCH),
+  verifyRole(ROLES.BRANCH, ROLES.ADMIN),
+  validateUpdateService,
+  updateService,
+);
+serviceRouter.put(
+  "/:id",
+  verifyToken,
+  verifyRole(ROLES.BRANCH, ROLES.ADMIN),
   validateUpdateService,
   updateService,
 );
 serviceRouter.patch(
   "/:id/status",
   verifyToken,
-  verifyRole(ROLES.BRANCH),
+  verifyRole(ROLES.BRANCH, ROLES.ADMIN),
   validateServiceStatus,
   updateServiceStatus,
 );
 serviceRouter.delete(
   "/:id",
   verifyToken,
-  verifyRole(ROLES.BRANCH),
+  verifyRole(ROLES.BRANCH, ROLES.ADMIN),
   deleteService,
 );
 
