@@ -340,4 +340,15 @@ test("Phase 2 Auth, Roles, Branch Accounts, Profile, Password, Status, and RBAC"
     token: customerToken,
   });
   assert.equal(legacyUsers.status, 200);
+
+  // Public routes must NOT fail when sent stale/invalid Bearer tokens
+  const publicServicesWithBadToken = await requestJson(app, "/api/v1/services", {
+    token: "invalid.stale.jwt.token",
+  });
+  assert.equal(publicServicesWithBadToken.status, 200);
+
+  const publicBranchesWithNullToken = await requestJson(app, "/api/v1/branches", {
+    token: "null",
+  });
+  assert.equal(publicBranchesWithNullToken.status, 200);
 });

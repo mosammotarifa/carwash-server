@@ -64,9 +64,12 @@ const createApp = (db = null, options = {}) => {
 
   // backward-compatible route mounts
   app.use("/service", serviceRouter);
+  app.use("/services", serviceRouter);
   app.use("/booking", bookingRouter);
+  app.use("/bookings", bookingRouter);
   app.use("/users", userRouter);
   app.use("/branches", branchRouter);
+  app.use("/branch", branchRouter);
   app.use("/vehicles", vehicleRouter);
   app.use("/payments", paymentRouter);
   app.use("/reviews", reviewRouter);
@@ -94,9 +97,17 @@ const port = process.env.PORT || 5000;
 const startServer = async () => {
   try {
     const db = await connectDB();
-    await ensureDatabaseIndexes(db);
-    await seedCategories(db);
-    await seedServices(db);
+    try {
+      await ensureDatabaseIndexes(db);
+    } catch (indexError) {
+      console.error("Warning: failed to ensure some database indexes:", indexError.message);
+    }
+    try {
+      await seedCategories(db);
+      await seedServices(db);
+    } catch (seedError) {
+      console.error("Warning: startup seeding error:", seedError.message);
+    }
     const app = createApp(db);
     app.listen(port, () => {
       console.log("server successfull connected");

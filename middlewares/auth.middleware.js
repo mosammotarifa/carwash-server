@@ -151,14 +151,62 @@ const verifyBranchOwnership = async (req, res, next) => {
 
 /**
  * Populates req.user if a valid Bearer token is present, without blocking
- * anonymous requests on public endpoints.
+ * anonymous requests (or requests carrying stale/invalid tokens) on public endpoints.
  */
 const optionalAuth = async (req, res, next) => {
-  const authHeader = req.headers.authorization;
-  if (!authHeader || !authHeader.startsWith("Bearer ")) {
+  try {
+    const authHeader = req.headers.authorization;
+    if (!authHeader || !authHeader.startsWith("Bearer ")) {
+      return next();
+    }
+
+    const token = authHeader.split(" ")[1];
+    if (!token || token === "null" || token === "undefined") {
+      return next();
+    }
+
+    const decoded = jwt.verify(token, process.env.JWT_SECRET);
+    if (!decoded.userId || !ObjectId.isValid(decoded.userId)) {
+      return next();
+    }
+
+    const db = req.app?.locals?.db;
+    if (!db) {
+      return next();
+    }
+
+    const user = await getUserCollection(db).findOne(
+      { _id: new ObjectId(decoded.userId) },
+      { projection: { password: 0 } },
+    );
+    if (!user || user.isActive === false) {
+      return next();
+    }
+
+    const normalizedRole = normalizeRole(user.role);
+    let resolvedBranchId = user.branchId ? user.branchId.toString() : null;
+    if (normalizedRole === ROLES.BRANCH && !resolvedBranchId) {
+      const ownBranch = await getBranchCollection(db).findOne({
+        userId: user._id.toString(),
+      });
+      if (ownBranch) {
+        resolvedBranchId = ownBranch._id.toString();
+      }
+    }
+
+    req.user = {
+      userId: user._id.toString(),
+      name: user.name,
+      email: user.email,
+      role: normalizedRole,
+      branchId: resolvedBranchId,
+      isActive: true,
+    };
+
+    return next();
+  } catch {
     return next();
   }
-  return verifyToken(req, res, next);
 };
 
 module.exports = { verifyToken, verifyRole, verifyBranchOwnership, optionalAuth };
