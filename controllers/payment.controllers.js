@@ -833,7 +833,6 @@ const backfillBookingPayments = async ({ db, filter = {} }) => {
         currency,
         paymentMethod: "manual",
         transactionId: null,
-        checkoutSessionId: null,
         status,
         paidAt: status === PAYMENT_STATUSES.PAID ? eventTime : null,
         ...(status === PAYMENT_STATUSES.REFUNDED && {
@@ -897,7 +896,6 @@ const syncBookingPaymentRecord = async ({
       currency: (process.env.STRIPE_CURRENCY || "usd").toLowerCase(),
       paymentMethod: "manual",
       transactionId: null,
-      checkoutSessionId: null,
       status: PAYMENT_STATUSES.PENDING,
       paidAt: null,
       createdAt: now,

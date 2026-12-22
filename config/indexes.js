@@ -25,6 +25,19 @@ const ensureDatabaseIndexes = async (db) => {
   const notifications = getNotificationCollection(db);
   const categories = getCategoryCollection(db);
 
+  const paymentIndexes = await payments.listIndexes().toArray();
+  const legacyCheckoutSessionIndex = paymentIndexes.find(
+    (index) =>
+      index.unique &&
+      index.sparse &&
+      !index.partialFilterExpression &&
+      Object.keys(index.key || {}).length === 1 &&
+      index.key.checkoutSessionId === 1,
+  );
+  if (legacyCheckoutSessionIndex) {
+    await payments.dropIndex(legacyCheckoutSessionIndex.name);
+  }
+
   await Promise.all([
     branches.createIndex({ location: "2dsphere" }),
     branches.createIndex({ slug: 1 }, { unique: true }),
@@ -48,7 +61,10 @@ const ensureDatabaseIndexes = async (db) => {
     ),
     payments.createIndex(
       { checkoutSessionId: 1 },
-      { unique: true, sparse: true },
+      {
+        unique: true,
+        partialFilterExpression: { checkoutSessionId: { $type: "string" } },
+      },
     ),
     payments.createIndex(
       { stripeEventId: 1 },

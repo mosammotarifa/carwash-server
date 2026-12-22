@@ -473,6 +473,7 @@ Important rules:
 - Never trust the amount sent by the frontend.
 - Never confirm a paid booking from a frontend redirect alone.
 - Verify payments through Stripe webhooks.
+- Set the backend `STRIPE_SECRET_KEY` to a valid Stripe secret key (`sk_test_...` or `sk_live_...`) and use the matching webhook signing secret. Do not use the frontend publishable key (`pk_...`) as the secret key. Keep test keys for test-mode Checkout and live keys for live-mode Checkout.
 - Prevent multiple successful payments for one booking.
 - Preserve transaction history.
 - Never store card numbers or CVC codes.

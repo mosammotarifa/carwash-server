@@ -677,6 +677,54 @@ test("Phase 8 Stripe Checkout, Webhooks, Duplicate Prevention, History, Refunds,
   assert.equal(autoSyncedBooking.data.data.bookingStatus, "confirmed");
 });
 
+test("Manual and backfilled payment records omit absent Checkout session IDs", async () => {
+  const { app, db, b1Token, booking1Id, branch1Id } =
+    await setupPaymentTestEnv();
+
+  const manualPaid = await requestJson(
+    app,
+    `/api/v1/bookings/${booking1Id}/payment-status`,
+    {
+      method: "PATCH",
+      token: b1Token,
+      body: { paymentStatus: "paid", note: "Paid at branch" },
+    },
+  );
+  assert.equal(manualPaid.status, 200);
+  const manualPayment = await db
+    .collection("payments")
+    .findOne({ bookingId: booking1Id });
+  assert.equal(manualPayment.status, "paid");
+  assert.equal(
+    Object.prototype.hasOwnProperty.call(manualPayment, "checkoutSessionId"),
+    false,
+  );
+
+  const legacyPaidId = new ObjectId();
+  await db.collection("booking").insertOne({
+    _id: legacyPaidId,
+    userId: new ObjectId().toString(),
+    branchId: branch1Id,
+    price: 250,
+    paymentStatus: "paid",
+    createdAt: new Date(),
+    updatedAt: new Date(),
+  });
+  const branchPayments = await requestJson(
+    app,
+    "/api/v1/payments/branch",
+    { token: b1Token },
+  );
+  assert.equal(branchPayments.status, 200);
+  const backfilledPayment = await db
+    .collection("payments")
+    .findOne({ bookingId: legacyPaidId.toString() });
+  assert.equal(
+    Object.prototype.hasOwnProperty.call(backfilledPayment, "checkoutSessionId"),
+    false,
+  );
+});
+
 test("Backfill legacy paid bookings and track manual refund/failed booking updates", async () => {
   const { app, db, adminToken, b1Token, branch1Id, serviceId } =
     await setupPaymentTestEnv();
