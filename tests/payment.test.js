@@ -253,6 +253,7 @@ const setupPaymentTestEnv = async () => {
 
   return {
     app,
+    db,
     mockStripe,
     adminToken,
     c1Token,
@@ -674,4 +675,149 @@ test("Phase 8 Stripe Checkout, Webhooks, Duplicate Prevention, History, Refunds,
   assert.equal(autoSyncedBooking.status, 200);
   assert.equal(autoSyncedBooking.data.data.paymentStatus, "paid");
   assert.equal(autoSyncedBooking.data.data.bookingStatus, "confirmed");
+});
+
+test("Backfill legacy paid bookings and track manual refund/failed booking updates", async () => {
+  const { app, db, adminToken, b1Token, branch1Id, serviceId } =
+    await setupPaymentTestEnv();
+
+  const legacyPaidId = new ObjectId();
+  const legacyRefundTargetId = new ObjectId();
+  const now = new Date();
+
+  // Simulate existing bookings in DB with no matching payments collection records
+  await db.collection("booking").insertOne({
+    _id: legacyPaidId,
+    userId: new ObjectId().toString(),
+    branchId: branch1Id,
+    branchName: "Branch One",
+    serviceId,
+    serviceName: "Premium Car Wash",
+    price: 750,
+    customerName: "Legacy Paid Customer",
+    bookingDate: "2026-12-20",
+    bookingTime: "09:00",
+    bookingStatus: "completed",
+    status: "completed",
+    paymentStatus: "paid",
+    createdAt: now,
+    updatedAt: now,
+  });
+
+  await db.collection("booking").insertOne({
+    _id: legacyRefundTargetId,
+    userId: new ObjectId().toString(),
+    branchId: branch1Id,
+    branchName: "Branch One",
+    serviceId,
+    serviceName: "Premium Car Wash",
+    price: 300,
+    customerName: "Manual Refund Customer",
+    bookingDate: "2026-12-20",
+    bookingTime: "10:00",
+    bookingStatus: "confirmed",
+    status: "confirmed",
+    paymentStatus: "pending",
+    createdAt: now,
+    updatedAt: now,
+  });
+
+  // 1. Branch payment stats & list automatically backfill legacy paid and pending bookings
+  const branchStats = await requestJson(app, "/api/v1/payments/stats", {
+    token: b1Token,
+  });
+  assert.equal(branchStats.status, 200);
+  assert.equal(branchStats.data.data.paidPayments, 1);
+  assert.equal(branchStats.data.data.pendingPayments, 1);
+  assert.equal(branchStats.data.data.totalPayments, 2);
+  assert.equal(branchStats.data.data.totalVerifiedRevenue, 750);
+
+  const branchList = await requestJson(app, "/api/v1/payments/branch", {
+    token: b1Token,
+  });
+  assert.equal(branchList.status, 200);
+  assert.equal(branchList.data.data.length, 2);
+  assert.ok(
+    branchList.data.data.some((p) => p.bookingId === legacyPaidId.toString()),
+  );
+
+  // 2. Manual refund without prior Stripe payment creates a refunded payment record
+  const manualRefund = await requestJson(
+    app,
+    `/api/v1/bookings/${legacyRefundTargetId.toString()}/payment-status`,
+    {
+      method: "PATCH",
+      token: adminToken,
+      body: { paymentStatus: "refunded", note: "Cash refund at desk" },
+    },
+  );
+  assert.equal(manualRefund.status, 200);
+  assert.equal(manualRefund.data.data.paymentStatus, "refunded");
+
+  const statsAfterManualRefund = await requestJson(
+    app,
+    "/api/v1/payments/stats",
+    { token: adminToken },
+  );
+  assert.equal(statsAfterManualRefund.data.data.paidPayments, 1);
+  assert.equal(statsAfterManualRefund.data.data.refundedPayments, 1);
+  assert.equal(statsAfterManualRefund.data.data.totalPayments, 2);
+  assert.equal(statsAfterManualRefund.data.data.totalRefundedAmount, 300);
+});
+
+test("Concurrent verify-session and pending sync never downgrade paid payment to failed", async () => {
+  const { app, db, mockStripe, adminToken, c1Token, booking1Id } =
+    await setupPaymentTestEnv();
+
+  const checkout = await requestJson(app, "/api/v1/payments/create-checkout", {
+    method: "POST",
+    token: c1Token,
+    body: { bookingId: booking1Id },
+  });
+  assert.equal(checkout.status, 201);
+  const { checkoutSessionId: sessionId, paymentId } = checkout.data.data;
+
+  const session = mockStripe.sessionStates.get(sessionId);
+  session.payment_status = "paid";
+  session.status = "complete";
+
+  // Simulate GET /payments (syncPendingStripePayments) reading the pending record
+  // first and waiting on Stripe while POST /verify-session marks it paid.
+  let retrieveCall = 0;
+  const origRetrieve = mockStripe.checkout.sessions.retrieve.bind(
+    mockStripe.checkout.sessions,
+  );
+  mockStripe.checkout.sessions.retrieve = async (id) => {
+    retrieveCall += 1;
+    if (retrieveCall === 1) {
+      await new Promise((resolve) => setTimeout(resolve, 40));
+    }
+    return origRetrieve(id);
+  };
+
+  const syncReq = requestJson(app, "/api/v1/payments", { token: adminToken });
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  const verifyReq = requestJson(app, "/api/v1/payments/verify-session", {
+    method: "POST",
+    token: c1Token,
+    body: { sessionId },
+  });
+
+  const [syncRes, verifyRes] = await Promise.all([syncReq, verifyReq]);
+  assert.equal(syncRes.status, 200);
+  assert.equal(verifyRes.status, 200);
+
+  const paymentDoc = await db
+    .collection("payments")
+    .findOne({ _id: new ObjectId(paymentId) });
+  assert.equal(paymentDoc.status, "paid");
+  assert.equal(paymentDoc.failureReason, undefined);
+
+  const statsRes = await requestJson(app, "/api/v1/payments/stats", {
+    token: adminToken,
+  });
+  assert.equal(statsRes.status, 200);
+  assert.equal(statsRes.data.data.paidPayments, 1);
+  assert.equal(statsRes.data.data.failedPayments, 0);
+  assert.equal(statsRes.data.data.totalVerifiedRevenue, 500);
 });
